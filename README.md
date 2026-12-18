@@ -7,8 +7,8 @@ When a remote desktop or browser editor won’t let you paste, PasteType can typ
 You can **stop mid-line and resume** without retyping the first part. PasteType keeps your spaces, tabs, and line breaks.
 
 <p align="center">
-  <a href="docs/ready.png"><img src="docs/ready.png" width="48%" align="top" alt="An Arduino sketch ready to type at Normal speed"></a>
-  <a href="docs/paused.png"><img src="docs/paused.png" width="48%" align="top" alt="The same sketch paused after 37 characters, with Resume beside Type"></a>
+  <a href="docs/ready.png"><img src="docs/ready.png" width="48%" align="top" alt="A Python script that lists JPEG files, ready to type at Normal speed"></a>
+  <a href="docs/paused.png"><img src="docs/paused.png" width="48%" align="top" alt="A JavaScript reading time function paused after 78 characters, with Resume beside Type"></a>
 </p>
 
 ## Install
