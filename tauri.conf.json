@@ -8,7 +8,7 @@
     "enableGTKAppId": true,
     "windows": [{
       "title": "PasteType", "width": 560, "height": 364,
-      "center": true, "resizable": false, "maximizable": false
+      "alwaysOnTop": true, "center": true, "resizable": false, "maximizable": false
     }],
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"

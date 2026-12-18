@@ -16,9 +16,12 @@
 <button id="shortcut" title="Change global shortcut" aria-label="Change global shortcut">Set shortcut</button>
 <button id="more" aria-label="Options" aria-expanded="false" aria-controls="options">•••</button>
 <section id="options" hidden>
+<label>Always on top<input type="checkbox" checked id="pin"></label>
+<label id="x11row" hidden title="Only for X11 and XWayland destinations">Use X11 input<input type="checkbox" id="x11"></label>
 <label>Clear after typing<input type="checkbox" checked id="clear"></label>
 <label>Motion effects<input type="checkbox" checked id="motion"></label>
 <button id="reset">Restore default shortcut</button>
+<button id="quit">Quit PasteType</button>
 </section>
 </header>
 <div id="editor">

@@ -40,3 +40,7 @@ p.error { color:#ffb89f }
 @keyframes shine { to { background-position:100% } }
 .still *, .still *:before { animation:none!important; transition:none!important }
 @media(prefers-reduced-motion:reduce) { *,*:before { animation:none!important; transition:none!important } }
+
+[hidden] { display:none!important }
+#options button { display:block; width:100%; text-align:left }
+#quit { border-top:1px solid #414b43; margin-top:3px }

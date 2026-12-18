@@ -32,8 +32,8 @@ function refresh(message = '', error = false) {
   const help = summoned ? 'Returns to the original window.' : 'After Type, click the destination within 2 seconds.'
   const warning = /[\n\t]/.test(draft.value) ? ' Enter or Tab can submit or move focus.' : ''
   $('status').textContent = message || (recording ? 'Use Ctrl, Alt or Super with a letter, number, Space or F1–F12. Esc cancels.'
-    : portal ? 'Wayland · Allow keyboard control, then click your target. Typing follows focus. Return here to stop.' + warning
-    : combo ? help + ' ' + label() + ' stops typing.' + warning : 'Choose a global shortcut to start.')
+    : portal ? 'Wayland · Click the destination after Type. Return here to stop. Use Quit to end keyboard access.' + warning
+    : combo ? ($('x11').checked ? 'X11 only · ' : '') + help + ' ' + label() + ' stops typing.' + warning : 'Choose a global shortcut to start.')
   $('status').classList.toggle('error', error)
   fit()
 }
@@ -146,9 +146,48 @@ type.onclick = async () => {
   draft.focus()
 }
 document.body.classList.add('loading')
+async function configureInput(x11) {
+  const [usePortal, canSelect] = await invoke('configure_input', {x11})
+  portal = usePortal
+  $('x11row').hidden = !canSelect
+  $('x11').checked = canSelect && !portal
+  shortcut.title = portal ? 'Shortcut for X11 windows. Use the task switcher for native Wayland apps.' : 'Change global shortcut'
+}
+$('x11').onchange = async () => {
+  const x11 = $('x11').checked
+  binding = true
+  $('x11').disabled = true
+  refresh('Changing keyboard input…')
+  let error
+  try {
+    await configureInput(x11)
+    localStorage.setItem('x11', String(x11))
+    summoned = false
+  } catch (e) {
+    $('x11').checked = !x11
+    error = String(e)
+  }
+  binding = false
+  $('x11').disabled = false
+  refresh(error, !!error)
+}
+$('pin').onchange = async () => {
+  const pinned = $('pin').checked
+  try {
+    await invoke('set_pinned', {pinned})
+    localStorage.setItem('pin', String(pinned))
+  } catch (e) {
+    $('pin').checked = !pinned
+    refresh(String(e), true)
+  }
+}
+$('quit').onclick = () => invoke('quit')
 async function start() {
-  if (invoke) portal = await invoke('uses_portal')
-  if (portal) shortcut.title = 'Shortcut for X11 apps only. Use the task switcher in native Wayland apps.'
+  $('pin').checked = localStorage.getItem('pin') !== 'false'
+  if (invoke) {
+    if (!$('pin').checked) await $('pin').onchange()
+    await configureInput(localStorage.getItem('x11') === 'true')
+  }
   await bind(localStorage.getItem('shortcut') || defaultKey)
 }
 start().catch(e => refresh(String(e), true)).finally(() => document.body.classList.remove('loading'))

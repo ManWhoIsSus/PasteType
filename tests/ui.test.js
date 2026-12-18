@@ -24,7 +24,7 @@ function launch(store = new Map(), portal = false) {
   const context = vm.createContext({
     window:{__TAURI__:{core:{async invoke(name,args) {
       calls.push([name,args])
-      if (name === 'uses_portal') return portal
+      if (name === 'configure_input') return [portal && !args.x11, portal]
       if (args?.combo === 'Alt+KeyZ') throw 'Unavailable'
       if (args?.text === 'stop') throw 'Cancelled'
     }}},addEventListener:(name,fn)=>events[name]=fn},
@@ -92,4 +92,23 @@ test('Wayland can type and stop even when shortcut registration fails', async ()
   await job
   assert.ok(calls.some(([name]) => name === 'stop_typing'))
   assert.equal(e.action.textContent, 'Type')
+})
+
+
+test('pin defaults on and input and pin choices survive restart', async () => {
+  const store = new Map()
+  const {elements:e} = launch(store, true)
+  await tick()
+  assert.equal(e.pin.checked, true)
+  assert.equal(e.x11row.hidden, false)
+  e.pin.checked = false
+  await e.pin.onchange()
+  e.x11.checked = true
+  await e.x11.onchange()
+  const restarted = launch(store, true)
+  await tick()
+  assert.ok(restarted.calls.some(([name,args]) => name === 'set_pinned' && !args.pinned))
+  assert.equal(restarted.elements.x11.checked, true)
+  assert.match(restarted.elements.status.textContent, /X11 only/)
+  assert.equal(JSON.parse(fs.readFileSync('tauri.conf.json')).app.windows[0].alwaysOnTop, true)
 })

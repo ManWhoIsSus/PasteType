@@ -16,15 +16,51 @@ use std::{
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-#[tauri::command]
-fn uses_portal() -> bool {
+fn needs_portal(session: &str, backend: &str, wayland_display: bool) -> bool {
+    if session == "x11" || backend == "x11" {
+        return false;
+    }
+    session == "wayland" || backend == "wayland" || wayland_display
+}
+
+fn portal_default() -> bool {
     cfg!(target_os = "linux")
-        && (std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
-            || std::env::var_os("WAYLAND_DISPLAY").is_some())
+        && needs_portal(
+            &std::env::var("XDG_SESSION_TYPE").unwrap_or_default(),
+            &std::env::var("GDK_BACKEND").unwrap_or_default(),
+            std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
+        )
 }
 
 fn has_x_shortcuts() -> bool {
-    !uses_portal() || std::env::var_os("DISPLAY").is_some()
+    !cfg!(target_os = "linux") || std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+}
+
+#[tauri::command]
+fn configure_input(state: tauri::State<'_, Session>, x11: bool) -> Result<(bool, bool), String> {
+    if state.busy.load(SeqCst) {
+        return Err("Wait for typing to finish before changing input.".into());
+    }
+    let can_select = portal_default() && has_x_shortcuts();
+    let portal = portal_default() && !(can_select && x11);
+    if state.portal.swap(portal, SeqCst) != portal {
+        *state.destination.lock().unwrap() = None;
+        #[cfg(target_os = "linux")]
+        if !portal {
+            state.keyboard.lock().unwrap().take();
+        }
+    }
+    Ok((portal, can_select))
+}
+
+#[tauri::command]
+fn set_pinned(window: WebviewWindow, pinned: bool) -> Result<(), String> {
+    window.set_always_on_top(pinned).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn quit(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -36,6 +72,7 @@ fn stop_typing(state: tauri::State<'_, Session>) {
 struct Session {
     #[cfg(target_os = "linux")]
     keyboard: Mutex<Option<wayland::Keyboard>>,
+    portal: AtomicBool,
     shortcut: Mutex<Option<String>>,
     destination: Mutex<Option<Result<String, String>>>,
     busy: AtomicBool,
@@ -70,7 +107,7 @@ fn bind_key(app: AppHandle, combo: String) -> Result<(), String> {
                 return;
             }
             if let Some(window) = app.get_webview_window("main") {
-                if !uses_portal() && !window.is_focused().unwrap_or(false) {
+                if !session.portal.load(SeqCst) && !window.is_focused().unwrap_or(false) {
                     *session.destination.lock().unwrap() = Some(typing::target());
                 }
                 reveal(&window);
@@ -96,8 +133,8 @@ fn resize_editor(window: WebviewWindow, height: u32) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn dismiss(window: WebviewWindow) -> Result<(), String> {
-    if uses_portal() {
+fn dismiss(window: WebviewWindow, session: tauri::State<'_, Session>) -> Result<(), String> {
+    if session.portal.load(SeqCst) {
         return window.minimize().map_err(|e| e.to_string());
     }
     window.hide().map_err(|e| e.to_string())
@@ -107,7 +144,7 @@ fn dismiss(window: WebviewWindow) -> Result<(), String> {
 async fn type_text(window: WebviewWindow, text: String, delay: u64) -> Result<(), String> {
     let text = typing::prepare(&text, delay)?;
     let session = window.state::<Session>();
-    if !uses_portal() && session.shortcut.lock().unwrap().is_none() {
+    if !session.portal.load(SeqCst) && session.shortcut.lock().unwrap().is_none() {
         return Err("Set a shortcut first so you can stop typing.".into());
     }
     let destination = session.destination.lock().unwrap().clone().transpose()?;
@@ -116,7 +153,7 @@ async fn type_text(window: WebviewWindow, text: String, delay: u64) -> Result<()
     }
     session.stop.store(false, SeqCst);
     #[cfg(target_os = "linux")]
-    if uses_portal() {
+    if session.portal.load(SeqCst) {
         let panel = window.clone();
         let result = tauri::async_runtime::spawn_blocking(move || {
             let session = panel.state::<Session>();
@@ -184,13 +221,45 @@ async fn type_text(window: WebviewWindow, text: String, delay: u64) -> Result<()
 }
 
 fn main() {
-    let mut builder = tauri::Builder::default().manage(Session::default());
+    // GTK implements keep-above on X11. Prefer it for the panel on GNOME
+    // with XWayland, while retaining portal input for native Wayland targets.
+    #[cfg(target_os = "linux")]
+    if has_x_shortcuts()
+        && std::env::var_os("GDK_BACKEND").is_none()
+        && std::env::var("XDG_CURRENT_DESKTOP")
+            .unwrap_or_default()
+            .contains("GNOME")
+    {
+        std::env::set_var("GDK_BACKEND", "x11,wayland");
+    }
+    let mut builder = tauri::Builder::default().manage(Session {
+        portal: AtomicBool::new(portal_default()),
+        ..Session::default()
+    });
+    #[cfg(target_os = "linux")]
+    {
+        builder = builder.on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<Session>();
+                // Older portals cannot issue restore tokens. Preserve an approved
+                // connection when closing the panel. Quit still exits immediately.
+                if state.portal.load(SeqCst) && state.keyboard.try_lock().is_ok_and(|k| k.is_some())
+                {
+                    if window.minimize().is_ok() {
+                        api.prevent_close();
+                    }
+                }
+            }
+        });
+    }
     if has_x_shortcuts() {
         builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     }
     builder
         .invoke_handler(tauri::generate_handler![
-            uses_portal,
+            configure_input,
+            set_pinned,
+            quit,
             stop_typing,
             bind_key,
             resize_editor,
@@ -199,4 +268,20 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Could not start PasteType");
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    #[test]
+    fn x11_overrides_leftover_wayland_environment() {
+        assert!(!needs_portal("x11", "", true));
+        assert!(!needs_portal("wayland", "x11", true));
+        assert!(!needs_portal("", "", false));
+    }
+    #[test]
+    fn wayland_input_survives_xwayland_panel_preference() {
+        assert!(needs_portal("wayland", "x11,wayland", true));
+        assert!(needs_portal("", "", true));
+    }
 }
