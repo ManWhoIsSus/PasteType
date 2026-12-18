@@ -2654,9 +2654,11 @@ dependencies = [
  "active-win-pos-rs",
  "dbus",
  "enigo",
+ "gtk",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",
+ "x11rb",
  "xkbcommon",
 ]
 

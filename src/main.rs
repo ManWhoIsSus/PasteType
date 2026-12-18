@@ -16,41 +16,26 @@ use std::{
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-fn needs_portal(session: &str, backend: &str, wayland_display: bool) -> bool {
-    if session == "x11" || backend == "x11" {
-        return false;
+// GDK_BACKEND controls PasteType's own panel, not the destination.
+fn wayland_session(session: &str, wayland_display: bool) -> bool {
+    match session {
+        "x11" => false,
+        "wayland" => true,
+        _ => wayland_display,
     }
-    session == "wayland" || backend == "wayland" || wayland_display
 }
 
-fn portal_default() -> bool {
+#[tauri::command]
+fn uses_wayland() -> bool {
     cfg!(target_os = "linux")
-        && needs_portal(
+        && wayland_session(
             &std::env::var("XDG_SESSION_TYPE").unwrap_or_default(),
-            &std::env::var("GDK_BACKEND").unwrap_or_default(),
             std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
         )
 }
 
 fn has_x_shortcuts() -> bool {
     !cfg!(target_os = "linux") || std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
-}
-
-#[tauri::command]
-fn configure_input(state: tauri::State<'_, Session>, x11: bool) -> Result<(bool, bool), String> {
-    if state.busy.load(SeqCst) {
-        return Err("Wait for typing to finish before changing input.".into());
-    }
-    let can_select = portal_default() && has_x_shortcuts();
-    let portal = portal_default() && !(can_select && x11);
-    if state.portal.swap(portal, SeqCst) != portal {
-        *state.destination.lock().unwrap() = None;
-        #[cfg(target_os = "linux")]
-        if !portal {
-            state.keyboard.lock().unwrap().take();
-        }
-    }
-    Ok((portal, can_select))
 }
 
 #[tauri::command]
@@ -72,7 +57,6 @@ fn stop_typing(state: tauri::State<'_, Session>) {
 struct Session {
     #[cfg(target_os = "linux")]
     keyboard: Mutex<Option<wayland::Keyboard>>,
-    portal: AtomicBool,
     shortcut: Mutex<Option<String>>,
     destination: Mutex<Option<Result<String, String>>>,
     busy: AtomicBool,
@@ -107,7 +91,7 @@ fn bind_key(app: AppHandle, combo: String) -> Result<(), String> {
                 return;
             }
             if let Some(window) = app.get_webview_window("main") {
-                if !session.portal.load(SeqCst) && !window.is_focused().unwrap_or(false) {
+                if !uses_wayland() && !window.is_focused().unwrap_or(false) {
                     *session.destination.lock().unwrap() = Some(typing::target());
                 }
                 reveal(&window);
@@ -133,8 +117,8 @@ fn resize_editor(window: WebviewWindow, height: u32) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn dismiss(window: WebviewWindow, session: tauri::State<'_, Session>) -> Result<(), String> {
-    if session.portal.load(SeqCst) {
+fn dismiss(window: WebviewWindow) -> Result<(), String> {
+    if uses_wayland() {
         return window.minimize().map_err(|e| e.to_string());
     }
     window.hide().map_err(|e| e.to_string())
@@ -144,7 +128,7 @@ fn dismiss(window: WebviewWindow, session: tauri::State<'_, Session>) -> Result<
 async fn type_text(window: WebviewWindow, text: String, delay: u64) -> Result<(), String> {
     let text = typing::prepare(&text, delay)?;
     let session = window.state::<Session>();
-    if !session.portal.load(SeqCst) && session.shortcut.lock().unwrap().is_none() {
+    if !uses_wayland() && session.shortcut.lock().unwrap().is_none() {
         return Err("Set a shortcut first so you can stop typing.".into());
     }
     let destination = session.destination.lock().unwrap().clone().transpose()?;
@@ -153,39 +137,53 @@ async fn type_text(window: WebviewWindow, text: String, delay: u64) -> Result<()
     }
     session.stop.store(false, SeqCst);
     #[cfg(target_os = "linux")]
-    if session.portal.load(SeqCst) {
+    if uses_wayland() {
         let panel = window.clone();
         let result = tauri::async_runtime::spawn_blocking(move || {
             let session = panel.state::<Session>();
             let stopped = || session.stop.load(SeqCst);
+            let focused = || panel.is_focused().map_err(|e| e.to_string());
+            let notify = |name: &str| {
+                panel
+                    .eval(format!("window.dispatchEvent(new Event('{name}'))"))
+                    .map_err(|e| e.to_string())
+            };
+            notify("choose-target")?;
+            wayland::wait_for_target(&stopped, focused, thread::sleep)?;
+            // Probe after focus leaves PasteType, never while the panel itself
+            // is the active XWayland window. Never retry partially sent text.
+            if let Some(target) = typing::X11Target::detect() {
+                notify("typing-x11")?;
+                return target.send(&text, delay, stopped);
+            }
             let mut cached = session
                 .keyboard
                 .lock()
                 .map_err(|_| "Keyboard unavailable. Restart PasteType.")?;
-            if !cached.as_ref().is_some_and(wayland::Keyboard::active) {
-                let token = panel
-                    .path()
-                    .app_config_dir()
-                    .map_err(|e| e.to_string())?
-                    .join("keyboard.restore");
-                *cached = Some(wayland::Keyboard::open(&token, &stopped)?);
+            let (keyboard, opened) =
+                wayland::reuse_or_open(&mut cached, wayland::Keyboard::active, || {
+                    notify("request-keyboard")?;
+                    let token = panel
+                        .path()
+                        .app_config_dir()
+                        .map_err(|e| e.to_string())?
+                        .join("keyboard.restore");
+                    wayland::Keyboard::open(&token, &stopped)
+                })?;
+            if opened {
+                // The consent dialog may have changed focus. Never send keys
+                // into its previous destination without a fresh handoff.
+                let _ = panel.set_focus();
+                notify("keyboard-approved")?;
+                wayland::wait_for_target(&stopped, focused, thread::sleep)?;
             }
-            let focused = || panel.is_focused().map_err(|e| e.to_string());
-            panel
-                .eval("window.dispatchEvent(new Event('choose-target'))")
-                .map_err(|e| e.to_string())?;
-            wayland::type_after_focus_change(
+            notify("typing-wayland")?;
+            wayland::send_focused(
                 &text,
                 delay,
                 stopped,
                 focused,
-                |c| {
-                    let result = cached.as_ref().ok_or("Keyboard session closed.")?.click(c);
-                    if result.is_err() {
-                        *cached = None;
-                    }
-                    result
-                },
+                |c| keyboard.click(c),
                 thread::sleep,
             )
         })
@@ -232,32 +230,44 @@ fn main() {
     {
         std::env::set_var("GDK_BACKEND", "x11,wayland");
     }
-    let mut builder = tauri::Builder::default().manage(Session {
-        portal: AtomicBool::new(portal_default()),
-        ..Session::default()
-    });
+    let mut builder = tauri::Builder::default().manage(Session::default());
     #[cfg(target_os = "linux")]
     {
-        builder = builder.on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<Session>();
-                // Older portals cannot issue restore tokens. Preserve an approved
-                // connection when closing the panel. Quit still exits immediately.
-                if state.portal.load(SeqCst) && state.keyboard.try_lock().is_ok_and(|k| k.is_some())
-                {
-                    if window.minimize().is_ok() {
-                        api.prevent_close();
+        // A second launch activates the existing GTK application. Bring its
+        // window back with the same portal connection and draft.
+        builder = builder
+            .setup(|app| {
+                use gtk::prelude::*;
+                if let Some(panel) = app.get_webview_window("main") {
+                    if let Some(application) = panel.gtk_window()?.application() {
+                        application.connect_activate(move |_| reveal(&panel));
                     }
                 }
-            }
-        });
+                Ok(())
+            })
+            .on_window_event(|window, event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let state = window.state::<Session>();
+                    // Older portals cannot issue restore tokens. Preserve an approved
+                    // connection when closing the panel. Quit still exits immediately.
+                    let busy = state.busy.load(SeqCst);
+                    if uses_wayland()
+                        && (busy || state.keyboard.try_lock().is_ok_and(|k| k.is_some()))
+                    {
+                        state.stop.store(true, SeqCst);
+                        if window.minimize().is_ok() {
+                            api.prevent_close();
+                        }
+                    }
+                }
+            });
     }
     if has_x_shortcuts() {
         builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     }
     builder
         .invoke_handler(tauri::generate_handler![
-            configure_input,
+            uses_wayland,
             set_pinned,
             quit,
             stop_typing,
@@ -274,14 +284,10 @@ fn main() {
 mod session_tests {
     use super::*;
     #[test]
-    fn x11_overrides_leftover_wayland_environment() {
-        assert!(!needs_portal("x11", "", true));
-        assert!(!needs_portal("wayland", "x11", true));
-        assert!(!needs_portal("", "", false));
-    }
-    #[test]
-    fn wayland_input_survives_xwayland_panel_preference() {
-        assert!(needs_portal("wayland", "x11,wayland", true));
-        assert!(needs_portal("", "", true));
+    fn selects_desktop_independently_of_panel_backend() {
+        assert!(!wayland_session("x11", true));
+        assert!(!wayland_session("", false));
+        assert!(wayland_session("wayland", false));
+        assert!(wayland_session("", true));
     }
 }

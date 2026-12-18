@@ -20,9 +20,9 @@ The installer sets up build tools, compiles PasteType and adds it to your app li
 
 ## Use
 
-**Always on top** is on by default. Change it in **•••**. In a mixed Wayland/X11 session, enable **Use X11 input** there to type into X11 or XWayland apps without a Remote Desktop prompt. Turn it off for native Wayland apps.
+**Always on top** is on by default. Change it in **•••**. PasteType selects X11 or Wayland when you focus the destination.
 
 - **Windows, macOS, X11** — Focus the destination and press **Ctrl + Shift + Space**. Change the shortcut in PasteType. Press it again to stop. On macOS, allow Accessibility access.
-- **Wayland** — Open PasteType, click **Type**, approve keyboard control, then click the destination. Keep it focused. Return to PasteType to stop. After approval, closing the window minimizes PasteType to keep access active. **••• → Quit PasteType** ends the session. Your desktop may ask again after a restart. Use a US keyboard layout with Caps Lock off.
+- **Wayland** — Click **Type**, then click the destination. If prompted, approve keyboard control and refocus the destination as directed. Keep it focused. Return to PasteType to stop. After approval, closing the window minimizes PasteType. Reopening the launcher reuses the same session. **••• → Quit PasteType** ends the session. Your desktop may ask again after a restart. Use a US keyboard layout with Caps Lock off.
 
 Enter and Tab can submit forms or move focus. Test in a blank editor first.

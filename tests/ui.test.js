@@ -24,7 +24,7 @@ function launch(store = new Map(), portal = false) {
   const context = vm.createContext({
     window:{__TAURI__:{core:{async invoke(name,args) {
       calls.push([name,args])
-      if (name === 'configure_input') return [portal && !args.x11, portal]
+      if (name === 'uses_wayland') return portal
       if (args?.combo === 'Alt+KeyZ') throw 'Unavailable'
       if (args?.text === 'stop') throw 'Cancelled'
     }}},addEventListener:(name,fn)=>events[name]=fn},
@@ -87,6 +87,12 @@ test('Wayland can type and stop even when shortcut registration fails', async ()
   const job = e.type.onclick()
   events['choose-target']()
   assert.match(e.status.textContent, /30 seconds/)
+  events['request-keyboard']()
+  assert.match(e.status.textContent, /permission/)
+  events['keyboard-approved']()
+  assert.match(e.status.textContent, /connected/)
+  events['typing-wayland']()
+  assert.match(e.status.textContent, /approved/)
   assert.equal(e.action.textContent, 'Stop')
   await e.type.onclick()
   await job
@@ -95,20 +101,17 @@ test('Wayland can type and stop even when shortcut registration fails', async ()
 })
 
 
-test('pin defaults on and input and pin choices survive restart', async () => {
+test('pin choice survives restart and stale X11 preference cannot force input', async () => {
   const store = new Map()
   const {elements:e} = launch(store, true)
   await tick()
   assert.equal(e.pin.checked, true)
-  assert.equal(e.x11row.hidden, false)
   e.pin.checked = false
   await e.pin.onchange()
-  e.x11.checked = true
-  await e.x11.onchange()
+  store.set('x11', 'true')
   const restarted = launch(store, true)
   await tick()
   assert.ok(restarted.calls.some(([name,args]) => name === 'set_pinned' && !args.pinned))
-  assert.equal(restarted.elements.x11.checked, true)
-  assert.match(restarted.elements.status.textContent, /X11 only/)
+  assert.match(restarted.elements.status.textContent, /automatically/)
   assert.equal(JSON.parse(fs.readFileSync('tauri.conf.json')).app.windows[0].alwaysOnTop, true)
 })

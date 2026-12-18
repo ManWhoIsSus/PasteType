@@ -281,14 +281,22 @@ mod tests {
     }
 }
 
-// A portal grant does not identify the destination. Require focus to return
-// from the consent dialog and then leave PasteType before sending any key.
-pub fn type_after_focus_change(
-    text: &str,
-    delay: u64,
+pub fn reuse_or_open<T>(
+    cache: &mut Option<T>,
+    active: impl FnOnce(&T) -> bool,
+    open: impl FnOnce() -> Result<T, String>,
+) -> Result<(&T, bool), String> {
+    let needed = !cache.as_ref().is_some_and(active);
+    if needed {
+        cache.take();
+        *cache = Some(open()?);
+    }
+    Ok((cache.as_ref().expect("connected keyboard"), needed))
+}
+
+pub fn wait_for_target(
     stopped: impl Fn() -> bool,
     mut focused: impl FnMut() -> Result<bool, String>,
-    mut send: impl FnMut(char) -> Result<(), String>,
     wait: impl Fn(Duration),
 ) -> Result<(), String> {
     let mut armed = false;
@@ -311,6 +319,17 @@ pub fn type_after_focus_change(
     if away < 10 {
         return Err("Timed out waiting for a destination. No text sent.".into());
     }
+    Ok(())
+}
+
+pub fn send_focused(
+    text: &str,
+    delay: u64,
+    stopped: impl Fn() -> bool,
+    mut focused: impl FnMut() -> Result<bool, String>,
+    mut send: impl FnMut(char) -> Result<(), String>,
+    wait: impl Fn(Duration),
+) -> Result<(), String> {
     let total = text.chars().count();
     for (sent, c) in text.chars().enumerate() {
         let interrupted =
@@ -332,16 +351,28 @@ mod focus_tests {
     use super::*;
 
     #[test]
+    fn reuses_grant_across_jobs_until_desktop_closes_it() {
+        let mut cache = None;
+        let mut requests = 0;
+        for (live, expected) in [(false, true), (true, false), (true, false), (false, true)] {
+            let (_, opened) = reuse_or_open(
+                &mut cache,
+                |_| live,
+                || {
+                    requests += 1;
+                    Ok(requests)
+                },
+            )
+            .unwrap();
+            assert_eq!(opened, expected);
+        }
+        assert_eq!(requests, 2);
+    }
+
+    #[test]
     fn requires_focus_handoff() {
         for focus in [true, false] {
-            let result = type_after_focus_change(
-                "abc",
-                12,
-                || false,
-                || Ok(focus),
-                |_| panic!("must not type"),
-                |_| {},
-            );
+            let result = wait_for_target(|| false, || Ok(focus), |_| {});
             assert!(result.is_err());
         }
     }
@@ -350,13 +381,13 @@ mod focus_tests {
     fn stops_when_panel_regains_focus() {
         let mut calls = 0;
         let mut sent = String::new();
-        let result = type_after_focus_change(
+        let result = send_focused(
             "abc",
             12,
             || false,
             || {
                 calls += 1;
-                Ok(calls == 2 || calls == 14)
+                Ok(calls == 2)
             },
             |c| {
                 sent.push(c);
@@ -370,15 +401,7 @@ mod focus_tests {
 
     #[test]
     fn cancellation_does_not_send() {
-        assert!(type_after_focus_change(
-            "x",
-            12,
-            || true,
-            || Ok(true),
-            |_| panic!("must not type"),
-            |_| {}
-        )
-        .is_err());
+        assert!(wait_for_target(|| true, || Ok(true), |_| {}).is_err());
     }
 }
 

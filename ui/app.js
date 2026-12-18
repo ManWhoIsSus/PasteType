@@ -32,8 +32,8 @@ function refresh(message = '', error = false) {
   const help = summoned ? 'Returns to the original window.' : 'After Type, click the destination within 2 seconds.'
   const warning = /[\n\t]/.test(draft.value) ? ' Enter or Tab can submit or move focus.' : ''
   $('status').textContent = message || (recording ? 'Use Ctrl, Alt or Super with a letter, number, Space or F1–F12. Esc cancels.'
-    : portal ? 'Wayland · Click the destination after Type. Return here to stop. Use Quit to end keyboard access.' + warning
-    : combo ? ($('x11').checked ? 'X11 only · ' : '') + help + ' ' + label() + ' stops typing.' + warning : 'Choose a global shortcut to start.')
+    : portal ? 'Wayland · Click Type, then click your destination. Input is selected automatically. Return here to stop.' + warning
+    : combo ? help + ' ' + label() + ' stops typing.' + warning : 'Choose a global shortcut to start.')
   $('status').classList.toggle('error', error)
   fit()
 }
@@ -69,9 +69,15 @@ document.addEventListener('keydown', event => {
     if (next && !event.repeat) bind(next)
   }
 })
-window.addEventListener('choose-target', () => {
-  if (busy) refresh('Click PasteType first if inactive, then click the destination within 30 seconds. Return here to stop.')
-})
+for (const [event, message] of Object.entries({
+  'choose-target': 'Click your destination within 30 seconds. PasteType will detect the input method.',
+  'request-keyboard': 'Waiting for Wayland keyboard permission…',
+  'keyboard-approved': 'Keyboard connected. Focus PasteType, then click the destination again.',
+  'typing-x11': 'Typing with X11. Return here to stop.',
+  'typing-wayland': 'Typing with the approved Wayland keyboard. Return here to stop.'
+})) {
+  window.addEventListener(event, () => { if (busy) refresh(message) })
+}
 window.addEventListener('summon', () => {
   recording = false
   summoned = true
@@ -134,7 +140,7 @@ type.onclick = async () => {
   menu(false)
   busy = true
   draft.readOnly = true
-  refresh(portal ? 'Connecting to keyboard portal…' : 'Typing… Press ' + label() + ' to stop.')
+  refresh(portal ? 'Waiting for the destination…' : 'Typing… Press ' + label() + ' to stop.')
   let error
   try {
     await invoke('type_text', {text:draft.value, delay})
@@ -146,31 +152,6 @@ type.onclick = async () => {
   draft.focus()
 }
 document.body.classList.add('loading')
-async function configureInput(x11) {
-  const [usePortal, canSelect] = await invoke('configure_input', {x11})
-  portal = usePortal
-  $('x11row').hidden = !canSelect
-  $('x11').checked = canSelect && !portal
-  shortcut.title = portal ? 'Shortcut for X11 windows. Use the task switcher for native Wayland apps.' : 'Change global shortcut'
-}
-$('x11').onchange = async () => {
-  const x11 = $('x11').checked
-  binding = true
-  $('x11').disabled = true
-  refresh('Changing keyboard input…')
-  let error
-  try {
-    await configureInput(x11)
-    localStorage.setItem('x11', String(x11))
-    summoned = false
-  } catch (e) {
-    $('x11').checked = !x11
-    error = String(e)
-  }
-  binding = false
-  $('x11').disabled = false
-  refresh(error, !!error)
-}
 $('pin').onchange = async () => {
   const pinned = $('pin').checked
   try {
@@ -186,7 +167,8 @@ async function start() {
   $('pin').checked = localStorage.getItem('pin') !== 'false'
   if (invoke) {
     if (!$('pin').checked) await $('pin').onchange()
-    await configureInput(localStorage.getItem('x11') === 'true')
+    portal = await invoke('uses_wayland')
+    if (portal) shortcut.title = 'Shortcut for X11 windows. Use the task switcher for native Wayland apps.'
   }
   await bind(localStorage.getItem('shortcut') || defaultKey)
 }
