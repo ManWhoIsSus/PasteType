@@ -104,15 +104,14 @@ impl Keyboard {
 
     pub fn click(&self, c: char) -> Result<(), String> {
         let proxy = self.bus.with_proxy(BUS, ROOT, TIMEOUT);
-        for state in [1u32, 0] {
+        emit_char(c, |symbol, state| {
             let result: Result<(), _> = proxy.method_call(
                 REMOTE,
                 "NotifyKeyboardKeysym",
-                (&self.path, PropMap::new(), keysym(c), state),
+                (&self.path, PropMap::new(), symbol, state),
             );
-            result.map_err(error)?;
-        }
-        Ok(())
+            result.map_err(error)
+        })
     }
 }
 
@@ -128,6 +127,31 @@ impl Drop for Keyboard {
 
 fn granted(data: &PropMap) -> bool {
     data.get("devices").and_then(|v| v.0.as_u64()).unwrap_or(0) & u64::from(KEYBOARD) != 0
+}
+
+const SHIFT_L: i32 = 0xffe1;
+
+// GNOME can resolve a keysym to its physical key without applying the
+// modifier for its level. Send the base US key with explicit Shift events.
+fn emit_char(c: char, mut event: impl FnMut(i32, u32) -> Result<(), String>) -> Result<(), String> {
+    const SHIFTED: &str = r#"~!@#$%^&*()_+{}|:"<>?"#;
+    const BASE: &[u8] = br#"`1234567890-=[]\;',./"#;
+    let base = if c.is_ascii_uppercase() {
+        c.to_ascii_lowercase()
+    } else if let Some(i) = SHIFTED.find(c) {
+        BASE[i] as char
+    } else {
+        c
+    };
+    let symbol = keysym(base);
+    if base != c {
+        event(SHIFT_L, 1)?;
+    }
+    // Always attempt both releases, even if the portal reports a send error.
+    let pressed = event(symbol, 1);
+    let released = event(symbol, 0);
+    let unshifted = if base != c { event(SHIFT_L, 0) } else { Ok(()) };
+    pressed.and(released).and(unshifted)
 }
 
 fn keysym(c: char) -> i32 {
@@ -193,11 +217,17 @@ pub fn type_after_focus_change(
     if away < 10 {
         return Err("Timed out waiting for a destination. No text sent.".into());
     }
-    for c in text.chars() {
-        if stopped() || focused()? {
-            return Err("Typing stopped. The draft is unchanged.".into());
+    let total = text.chars().count();
+    for (sent, c) in text.chars().enumerate() {
+        let interrupted =
+            |reason: String| format!("{reason} Sent {sent} of {total} characters. Draft retained.");
+        if stopped() {
+            return Err(interrupted("Typing cancelled.".into()));
         }
-        send(c)?;
+        if focused().map_err(interrupted)? {
+            return Err(interrupted("PasteType regained focus.".into()));
+        }
+        send(c).map_err(interrupted)?;
         wait(Duration::from_millis(delay));
     }
     Ok(())
@@ -240,7 +270,7 @@ mod focus_tests {
             },
             |_| {},
         );
-        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Sent 1 of 3"));
         assert_eq!(sent, "a");
     }
 
@@ -255,5 +285,69 @@ mod focus_tests {
             |_| {}
         )
         .is_err());
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+    use xkbcommon::xkb;
+
+    // Resolve only unmodified keysyms, like a compositor that chooses a
+    // physical key without inferring Shift. XKB computes the resulting text.
+    fn round_trip(input: &str) {
+        let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        let map = xkb::Keymap::new_from_names(
+            &ctx,
+            "evdev",
+            "pc105",
+            "us",
+            "",
+            None,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .unwrap();
+        let mut keys = std::collections::HashMap::new();
+        map.key_for_each(|map, code| {
+            for sym in map.key_get_syms_by_level(code, 0, 0) {
+                keys.entry(sym.raw() as i32).or_insert(code);
+            }
+        });
+        let mut state = xkb::State::new(&map);
+        let mut output = String::new();
+        for c in input.chars() {
+            emit_char(c, |sym, down| {
+                let code = keys[&sym];
+                if down == 1 {
+                    state.update_key(code, xkb::KeyDirection::Down);
+                    output.push_str(&state.key_get_utf8(code).replace('\r', "\n"));
+                } else {
+                    state.update_key(code, xkb::KeyDirection::Up);
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert_eq!(output, input);
+    }
+
+    #[test]
+    fn us_keyboard_preserves_code_and_printable_ascii() {
+        round_trip("void setup()\n{\n  pinMode(A1, OUTPUT);\n  digitalWrite(A0,HIGH);\n}\n");
+        round_trip(&(' '..='~').collect::<String>());
+    }
+
+    #[test]
+    fn releases_shift_after_key_error() {
+        let mut events = vec![];
+        let result = emit_char('(', |sym, down| {
+            events.push((sym, down));
+            if events.len() == 2 {
+                return Err("failed".into());
+            }
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(events, [(SHIFT_L, 1), (57, 1), (57, 0), (SHIFT_L, 0)]);
     }
 }
