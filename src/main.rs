@@ -6,6 +6,8 @@ mod linux_keys;
 mod typing;
 #[cfg(target_os = "linux")]
 mod wayland;
+#[cfg(any(windows, test))]
+mod windows_keys;
 
 use std::{
     sync::{

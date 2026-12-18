@@ -1,4 +1,6 @@
-use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+#[cfg(not(windows))]
+use enigo::{Direction, Key, Keyboard};
+use enigo::{Enigo, Settings};
 use std::{thread::sleep, time::Duration};
 
 pub fn prepare(text: &str, delay: u64) -> Result<String, String> {
@@ -133,7 +135,11 @@ fn send_checked(
             {
                 keys.click(c)
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(windows)]
+            {
+                crate::windows_keys::click(&mut keyboard, c)
+            }
+            #[cfg(not(any(target_os = "linux", windows)))]
             {
                 enigo_click(&mut keyboard, c)
             }
@@ -146,6 +152,7 @@ fn send_checked(
     result
 }
 
+#[cfg(not(windows))]
 pub fn enigo_click(keyboard: &mut Enigo, c: char) -> Result<(), String> {
     let key = match c {
         '\n' => Key::Return,
