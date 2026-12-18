@@ -1,0 +1,17 @@
+{
+  "productName": "Keyloom",
+  "version": "0.1.0",
+  "identifier": "app.keyloom.desktop",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "title": "Keyloom", "width": 560, "height": 364,
+      "center": true, "resizable": false, "maximizable": false
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": { "icon": ["icons/icon.png", "icons/icon.ico"] }
+}

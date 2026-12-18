@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Keyloom</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="keys.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<main>
+<header>
+<svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+<rect width="34" height="34" rx="10" fill="#c5fb88"/>
+<path d="M9 11v4m5-4v4m6-4v4m5-4v4M11 22h12" stroke="#182017" stroke-width="2.6" stroke-linecap="round"/>
+</svg>
+<h1>Keyloom</h1>
+<button id="shortcut" title="Change global shortcut" aria-label="Change global shortcut">Set shortcut</button>
+<button id="more" aria-label="Options" aria-expanded="false" aria-controls="options">•••</button>
+<section id="options" hidden>
+<label>Clear after typing<input type="checkbox" checked id="clear"></label>
+<label>Motion effects<input type="checkbox" checked id="motion"></label>
+<button id="reset">Restore default shortcut</button>
+</section>
+</header>
+<div id="editor">
+<textarea id="draft" aria-label="Text to type" placeholder="Paste or write something…" spellcheck="false" autofocus></textarea>
+<div class="meta"><span id="count">0 characters</span><button id="erase">Clear</button></div>
+</div>
+<footer>
+<div id="speeds" role="group" aria-label="Typing speed">
+<i></i><button data-delay="90">Slow</button><button data-delay="40" aria-pressed="true">Normal</button><button data-delay="12">Fast</button>
+</div>
+<button id="type" disabled>Type <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M17 4v8H3m5-5-5 5 5 5" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg></button>
+</footer>
+<p role="status" id="status"></p>
+</main>
+</body>
+</html>

@@ -1,0 +1,75 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const vm = require('node:vm')
+const shortcutFor = require('../ui/keys')
+
+test('shortcut requires a modifier and accepts supported physical keys', () => {
+  assert.equal(shortcutFor({code:'KeyA'}), null)
+  assert.equal(shortcutFor({code:'Enter',ctrlKey:true}), null)
+  assert.equal(shortcutFor({altKey:true,shiftKey:true,code:'KeyV'}), 'Alt+Shift+KeyV')
+  assert.equal(shortcutFor({metaKey:true,code:'F12'}), 'Super+F12')
+})
+
+function launch(store = new Map()) {
+  const calls = [], events = {}, elements = {}
+  const html = fs.readFileSync('ui/index.html','utf8')
+  function element() {
+    return {value:'', style:{}, classList:{toggle(){},add(){},remove(){}},
+      focus(){}, setAttribute(){}, querySelector:element, scrollHeight:100}
+  }
+  for (const [,id] of html.matchAll(/id="(\w+)"/g)) elements[id] = element()
+  const speeds = [...html.matchAll(/data-delay="(\d+)"/g)].map(([,delay]) =>
+    ({...element(),dataset:{delay}}))
+  const context = vm.createContext({
+    window:{__TAURI__:{core:{async invoke(name,args) {
+      calls.push([name,args])
+      if (args?.combo === 'Alt+KeyZ') throw 'Unavailable'
+      if (args?.text === 'stop') throw 'Cancelled'
+    }}},addEventListener:(name,fn)=>events[name]=fn},
+    document:{body:element(),getElementById:id=>elements[id],querySelector:()=>({offsetHeight:364}),
+      querySelectorAll:()=>speeds,addEventListener:(name,fn)=>events[name]=fn},
+    localStorage:{getItem:key=>store.get(key),setItem:(key,v)=>store.set(key,String(v))},
+    matchMedia:()=>({matches:false}),screen:{availHeight:900}
+  })
+  for (const file of ['keys','app']) vm.runInContext(fs.readFileSync('ui/'+file+'.js','utf8'),context)
+  return {calls,events,elements,speeds}
+}
+const tick = () => new Promise(resolve=>setImmediate(resolve))
+
+test('record, reject a conflict, reload the saved shortcut', async () => {
+  const store = new Map()
+  const {elements,events} = launch(store)
+  await tick()
+  for (const code of ['KeyV','KeyZ']) {
+    elements.shortcut.onclick()
+    events.keydown({code,altKey:true,preventDefault(){}})
+    await tick()
+    assert.equal(elements.shortcut.textContent,'Alt + V')
+  }
+  assert.equal(elements.status.textContent,'Unavailable')
+  assert.equal(launch(store).calls.find(([name])=>name==='bind_key')[1].combo,'Alt+KeyV')
+})
+
+test('resize, select speed, send exact draft, clear only on success', async () => {
+  const {elements:e,calls,speeds,events} = launch()
+  await tick()
+  events.summon()
+  assert.equal(e.type.disabled,true)
+  e.draft.value = 'ç\n\t.'
+  e.draft.scrollHeight = 1200
+  e.draft.oninput()
+  assert.equal(e.draft.style.height,'390px')
+  assert.match(e.status.textContent,/submit/)
+  speeds[2].onclick()
+  await e.type.onclick()
+  const [,args] = calls.find(([name])=>name==='type_text')
+  assert.equal(args.text,'ç\n\t.')
+  assert.equal(args.delay,12)
+  assert.equal(e.draft.value,'')
+  e.draft.value = 'stop'
+  e.draft.oninput()
+  await e.type.onclick()
+  assert.equal(e.draft.value,'stop')
+  assert.equal(e.status.textContent,'Cancelled')
+})
