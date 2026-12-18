@@ -1,11 +1,17 @@
-//! One keyboard-only RemoteDesktop session per explicit Type action.
+//! Reuse the approved keyboard session until revoked or PasteType exits.
 //! The private connection stays open across all three asynchronous requests.
 use dbus::{
     arg::{AppendAll, PropMap, Variant},
-    blocking::Connection,
+    blocking::{stdintf::org_freedesktop_dbus::Properties, Connection},
     MessageType, Path,
 };
-use std::time::{Duration, Instant};
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
+    path::Path as FilePath,
+    time::{Duration, Instant},
+};
 
 const BUS: &str = "org.freedesktop.portal.Desktop";
 const ROOT: &str = "/org/freedesktop/portal/desktop";
@@ -67,8 +73,47 @@ pub struct Keyboard {
     path: Path<'static>,
 }
 
+// Restore tokens are single-use secrets. Keep them out of the webview.
+fn save_token(path: &FilePath, token: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(token.as_bytes())
+}
+
+fn select_options(version: u32, token: Option<String>) -> PropMap {
+    let mut options = PropMap::new();
+    options.insert("types".into(), Variant(Box::new(KEYBOARD)));
+    if version >= 2 {
+        options.insert("persist_mode".into(), Variant(Box::new(2u32)));
+        if let Some(value) = token {
+            options.insert("restore_token".into(), Variant(Box::new(value)));
+        }
+    }
+    options
+}
+
 impl Keyboard {
-    pub fn open(stopped: &impl Fn() -> bool) -> Result<Self, String> {
+    pub fn active(&self) -> bool {
+        let channel = self.bus.channel();
+        if channel.read_write(Some(Duration::ZERO)).is_err() {
+            return false;
+        }
+        while let Some(msg) = channel.pop_message() {
+            if msg.path().as_ref() == Some(&self.path) && msg.member().as_deref() == Some("Closed")
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn open(token_path: &FilePath, stopped: &impl Fn() -> bool) -> Result<Self, String> {
         let bus = Connection::new_session().map_err(error)?;
         let mut options = PropMap::new();
         options.insert(
@@ -82,14 +127,26 @@ impl Keyboard {
             .ok_or("Missing portal session handle.")?;
         let path = Path::new(handle.to_owned())?;
         let keyboard = Self { bus, path };
-        let mut options = PropMap::new();
-        options.insert("types".into(), Variant(Box::new(KEYBOARD)));
+        let version: u32 = keyboard
+            .bus
+            .with_proxy(BUS, ROOT, TIMEOUT)
+            .get(REMOTE, "version")
+            .unwrap_or(1);
+        let token = if version >= 2 {
+            fs::read_to_string(token_path).ok()
+        } else {
+            None
+        };
+        let options = select_options(version, token);
         request(
             &keyboard.bus,
             "SelectDevices",
             (&keyboard.path, options),
             stopped,
         )?;
+        if version >= 2 {
+            let _ = fs::remove_file(token_path);
+        }
         let grant = request(
             &keyboard.bus,
             "Start",
@@ -99,18 +156,29 @@ impl Keyboard {
         if !granted(&grant) {
             return Err("The desktop did not grant keyboard access.".into());
         }
+        if let Some(token) = grant.get("restore_token").and_then(|v| v.0.as_str()) {
+            if let Err(e) = save_token(token_path, token) {
+                eprintln!("Could not remember keyboard permission: {e}");
+            }
+        }
         Ok(keyboard)
     }
 
     pub fn click(&self, c: char) -> Result<(), String> {
         let proxy = self.bus.with_proxy(BUS, ROOT, TIMEOUT);
+        let method = if c.is_ascii() {
+            "NotifyKeyboardKeycode"
+        } else {
+            "NotifyKeyboardKeysym"
+        };
         emit_char(c, |symbol, state| {
-            let result: Result<(), _> = proxy.method_call(
-                REMOTE,
-                "NotifyKeyboardKeysym",
-                (&self.path, PropMap::new(), symbol, state),
-            );
-            result.map_err(error)
+            let result: Result<(), _> =
+                proxy.method_call(REMOTE, method, (&self.path, PropMap::new(), symbol, state));
+            result.map_err(error)?;
+            if symbol == SHIFT_L && state == 1 {
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            Ok(())
         })
     }
 }
@@ -129,28 +197,44 @@ fn granted(data: &PropMap) -> bool {
     data.get("devices").and_then(|v| v.0.as_u64()).unwrap_or(0) & u64::from(KEYBOARD) != 0
 }
 
-const SHIFT_L: i32 = 0xffe1;
+// Linux evdev codes (not XKB keycodes, which include an offset of 8).
+const SHIFT_L: i32 = 42;
 
-// GNOME can resolve a keysym to its physical key without applying the
-// modifier for its level. Send the base US key with explicit Shift events.
+fn physical_key(c: char) -> Option<(i32, bool)> {
+    for (first, plain, shifted) in [
+        (2, "1234567890-=", "!@#$%^&*()_+"),
+        (16, "qwertyuiop[]", "QWERTYUIOP{}"),
+        (30, "asdfghjkl;'`", "ASDFGHJKL:\"~"),
+        (43, "\\zxcvbnm,./", "|ZXCVBNM<>?"),
+    ] {
+        if let Some(offset) = plain.find(c) {
+            return Some((first + offset as i32, false));
+        }
+        if let Some(offset) = shifted.find(c) {
+            return Some((first + offset as i32, true));
+        }
+    }
+    match c {
+        '\n' => Some((28, false)),
+        '\t' => Some((15, false)),
+        ' ' => Some((57, false)),
+        _ => None,
+    }
+}
+
 fn emit_char(c: char, mut event: impl FnMut(i32, u32) -> Result<(), String>) -> Result<(), String> {
-    const SHIFTED: &str = r#"~!@#$%^&*()_+{}|:"<>?"#;
-    const BASE: &[u8] = br#"`1234567890-=[]\;',./"#;
-    let base = if c.is_ascii_uppercase() {
-        c.to_ascii_lowercase()
-    } else if let Some(i) = SHIFTED.find(c) {
-        BASE[i] as char
+    let (symbol, shift) = if c.is_ascii() {
+        physical_key(c).ok_or("Unsupported control character.")?
     } else {
-        c
+        (keysym(c), false)
     };
-    let symbol = keysym(base);
-    if base != c {
+    if shift {
         event(SHIFT_L, 1)?;
     }
     // Always attempt both releases, even if the portal reports a send error.
     let pressed = event(symbol, 1);
     let released = event(symbol, 0);
-    let unshifted = if base != c { event(SHIFT_L, 0) } else { Ok(()) };
+    let unshifted = if shift { event(SHIFT_L, 0) } else { Ok(()) };
     pressed.and(released).and(unshifted)
 }
 
@@ -174,6 +258,16 @@ mod tests {
         assert_eq!(keysym('中'), 0x01004e2d);
         assert_eq!(keysym('\n'), 0xff0d);
         assert_eq!(keysym('\t'), 0xff09);
+    }
+
+    #[test]
+    fn persistence_depends_on_portal_version() {
+        let v1 = select_options(1, Some("old".into()));
+        assert_eq!(v1.len(), 1);
+        let v2 = select_options(2, Some("previous".into()));
+        assert_eq!(v2["persist_mode"].0.as_u64(), Some(2));
+        assert_eq!(v2["restore_token"].0.as_str(), Some("previous"));
+        assert!(!select_options(2, None).contains_key("restore_token"));
     }
 
     #[test]
@@ -293,8 +387,7 @@ mod keyboard_tests {
     use super::*;
     use xkbcommon::xkb;
 
-    // Resolve only unmodified keysyms, like a compositor that chooses a
-    // physical key without inferring Shift. XKB computes the resulting text.
+    // Feed actual evdev press/release events to an independent US XKB state.
     fn round_trip(input: &str) {
         let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
         let map = xkb::Keymap::new_from_names(
@@ -307,17 +400,11 @@ mod keyboard_tests {
             xkb::KEYMAP_COMPILE_NO_FLAGS,
         )
         .unwrap();
-        let mut keys = std::collections::HashMap::new();
-        map.key_for_each(|map, code| {
-            for sym in map.key_get_syms_by_level(code, 0, 0) {
-                keys.entry(sym.raw() as i32).or_insert(code);
-            }
-        });
         let mut state = xkb::State::new(&map);
         let mut output = String::new();
         for c in input.chars() {
             emit_char(c, |sym, down| {
-                let code = keys[&sym];
+                let code = xkb::Keycode::new(sym as u32 + 8);
                 if down == 1 {
                     state.update_key(code, xkb::KeyDirection::Down);
                     output.push_str(&state.key_get_utf8(code).replace('\r', "\n"));
@@ -348,6 +435,6 @@ mod keyboard_tests {
             Ok(())
         });
         assert!(result.is_err());
-        assert_eq!(events, [(SHIFT_L, 1), (57, 1), (57, 0), (SHIFT_L, 0)]);
+        assert_eq!(events, [(SHIFT_L, 1), (10, 1), (10, 0), (SHIFT_L, 0)]);
     }
 }

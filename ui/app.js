@@ -134,7 +134,7 @@ type.onclick = async () => {
   menu(false)
   busy = true
   draft.readOnly = true
-  refresh(portal ? 'Waiting for keyboard permission…' : 'Typing… Press ' + label() + ' to stop.')
+  refresh(portal ? 'Connecting to keyboard portal…' : 'Typing… Press ' + label() + ' to stop.')
   let error
   try {
     await invoke('type_text', {text:draft.value, delay})

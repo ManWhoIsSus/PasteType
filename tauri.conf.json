@@ -5,6 +5,7 @@
   "build": { "frontendDist": "ui" },
   "app": {
     "withGlobalTauri": true,
+    "enableGTKAppId": true,
     "windows": [{
       "title": "PasteType", "width": 560, "height": 364,
       "center": true, "resizable": false, "maximizable": false
@@ -13,5 +14,5 @@
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
     }
   },
-  "bundle": { "icon": ["icons/icon.png", "icons/icon.ico"] }
+  "bundle": { "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"] }
 }

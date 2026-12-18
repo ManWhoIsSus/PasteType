@@ -34,6 +34,8 @@ fn stop_typing(state: tauri::State<'_, Session>) {
 
 #[derive(Default)]
 struct Session {
+    #[cfg(target_os = "linux")]
+    keyboard: Mutex<Option<wayland::Keyboard>>,
     shortcut: Mutex<Option<String>>,
     destination: Mutex<Option<Result<String, String>>>,
     busy: AtomicBool,
@@ -119,7 +121,18 @@ async fn type_text(window: WebviewWindow, text: String, delay: u64) -> Result<()
         let result = tauri::async_runtime::spawn_blocking(move || {
             let session = panel.state::<Session>();
             let stopped = || session.stop.load(SeqCst);
-            let keyboard = wayland::Keyboard::open(&stopped)?;
+            let mut cached = session
+                .keyboard
+                .lock()
+                .map_err(|_| "Keyboard unavailable. Restart PasteType.")?;
+            if !cached.as_ref().is_some_and(wayland::Keyboard::active) {
+                let token = panel
+                    .path()
+                    .app_config_dir()
+                    .map_err(|e| e.to_string())?
+                    .join("keyboard.restore");
+                *cached = Some(wayland::Keyboard::open(&token, &stopped)?);
+            }
             let focused = || panel.is_focused().map_err(|e| e.to_string());
             panel
                 .eval("window.dispatchEvent(new Event('choose-target'))")
@@ -129,7 +142,13 @@ async fn type_text(window: WebviewWindow, text: String, delay: u64) -> Result<()
                 delay,
                 stopped,
                 focused,
-                |c| keyboard.click(c),
+                |c| {
+                    let result = cached.as_ref().ok_or("Keyboard session closed.")?.click(c);
+                    if result.is_err() {
+                        *cached = None;
+                    }
+                    result
+                },
                 thread::sleep,
             )
         })
