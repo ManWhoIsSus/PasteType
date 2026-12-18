@@ -11,7 +11,7 @@ test('shortcut requires a modifier and accepts supported physical keys', () => {
   assert.equal(shortcutFor({metaKey:true,code:'F12'}), 'Super+F12')
 })
 
-function launch(store = new Map(), portal = false) {
+function launch(store = new Map(), portal = false, send) {
   const calls = [], events = {}, elements = {}
   const html = fs.readFileSync('ui/index.html','utf8')
   function element() {
@@ -25,6 +25,7 @@ function launch(store = new Map(), portal = false) {
     window:{__TAURI__:{core:{async invoke(name,args) {
       calls.push([name,args])
       if (name === 'uses_wayland') return portal
+      if (name === 'type_text' && send) return send(args)
       if (args?.combo === 'Alt+KeyZ') throw 'Unavailable'
       if (args?.text === 'stop') throw 'Cancelled'
     }}},addEventListener:(name,fn)=>events[name]=fn},
@@ -114,4 +115,55 @@ test('pin choice survives restart and stale X11 preference cannot force input', 
   assert.ok(restarted.calls.some(([name,args]) => name === 'set_pinned' && !args.pinned))
   assert.match(restarted.elements.status.textContent, /automatically/)
   assert.equal(JSON.parse(fs.readFileSync('tauri.conf.json')).app.windows[0].alwaysOnTop, true)
+})
+
+for (const portal of [false, true]) {
+  test('repeated resume keeps whitespace and Unicode, portal=' + portal, async () => {
+    const pending = [4, 0, 2]
+    const attempts = []
+    const {elements:e, events} = launch(new Map(), portal, ({text}) => {
+      attempts.push(text)
+      if (pending.length) throw {sent:pending.shift(), message:'Stopped.'}
+    })
+    await tick()
+    e.draft.value = '😀a\r\n   \t  b\n\n  '
+    e.draft.oninput()
+    assert.equal(e.resume.hidden, true)
+    await e.type.onclick()
+    assert.equal(e.resume.hidden, false)
+    assert.match(e.count.textContent, /^4 of /)
+    events.summon()
+    await e.resume.onclick()
+    assert.match(e.count.textContent, /^4 of /)
+    await e.resume.onclick()
+    assert.match(e.count.textContent, /^6 of /)
+    await e.resume.onclick()
+    assert.deepEqual(attempts, [
+      '😀a\n   \t  b\n\n  ',
+      '  \t  b\n\n  ',
+      '  \t  b\n\n  ',
+      '\t  b\n\n  '
+    ])
+    assert.equal(e.resume.hidden, true)
+    assert.equal(e.draft.value, '')
+  })
+}
+
+test('Type starts over and editing or clearing invalidates progress', async () => {
+  const {elements:e,calls} = launch(new Map(), false, () => {
+    throw {sent:1, message:'Paused.'}
+  })
+  await tick()
+  e.draft.value = 'abc'
+  e.draft.oninput()
+  await e.type.onclick()
+  await e.type.onclick()
+  assert.deepEqual(calls.filter(([name]) => name === 'type_text').map(([,args]) => args.text), ['abc','abc'])
+  assert.equal(e.resume.hidden, false)
+  e.draft.value = 'abc '
+  e.draft.oninput()
+  assert.equal(e.resume.hidden, true)
+  await e.type.onclick()
+  e.erase.onclick()
+  assert.equal(e.resume.hidden, true)
 })

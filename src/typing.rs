@@ -32,12 +32,48 @@ pub fn target() -> Result<String, String> {
     Ok(format!("{}:{}", w.process_id, w.window_id))
 }
 
+#[derive(Debug, serde::Serialize)]
+pub struct Interruption {
+    pub sent: usize,
+    pub message: String,
+}
+
+// Setup failures never advance a saved position.
+impl From<String> for Interruption {
+    fn from(message: String) -> Self {
+        Self { sent: 0, message }
+    }
+}
+
+impl From<&str> for Interruption {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+pub type JobResult = Result<(), Interruption>;
+
+// Count Unicode scalar values, including every space, tab and newline.
+// A failed key is the first character to retry.
+pub fn send_chars(
+    text: &str,
+    delay: u64,
+    mut click: impl FnMut(char) -> Result<(), String>,
+    wait: impl Fn(Duration),
+) -> JobResult {
+    for (sent, c) in text.chars().enumerate() {
+        click(c).map_err(|message| Interruption { sent, message })?;
+        wait(Duration::from_millis(delay));
+    }
+    Ok(())
+}
+
 pub fn send(
     text: &str,
     delay: u64,
     expected: Option<String>,
     stopped: impl Fn() -> bool,
-) -> Result<(), String> {
+) -> JobResult {
     let destination = match expected {
         Some(id) => id,
         None => target()?,
@@ -50,27 +86,30 @@ fn send_checked(
     delay: u64,
     stopped: impl Fn() -> bool,
     matches: impl Fn() -> Result<bool, String>,
-) -> Result<(), String> {
+) -> JobResult {
     let mut keyboard = Enigo::new(&Settings::default())
         .map_err(|_| "Keyboard access failed. Check input permissions.")?;
-    for c in text.chars() {
-        if stopped() {
-            return Err("Typing stopped. The draft is unchanged.".into());
-        }
-        if !matches()? {
-            return Err("Destination changed. Typing stopped.".into());
-        }
-        let key = match c {
-            '\n' => Key::Return,
-            '\t' => Key::Tab,
-            other => Key::Unicode(other),
-        };
-        keyboard
-            .key(key, Direction::Click)
-            .map_err(|_| "A key could not be sent. Check keyboard layout and permissions.")?;
-        sleep(Duration::from_millis(delay));
-    }
-    Ok(())
+    send_chars(
+        text,
+        delay,
+        |c| {
+            if stopped() {
+                return Err("Typing stopped.".into());
+            }
+            if !matches()? {
+                return Err("Destination changed. Typing stopped.".into());
+            }
+            let key = match c {
+                '\n' => Key::Return,
+                '\t' => Key::Tab,
+                other => Key::Unicode(other),
+            };
+            keyboard.key(key, Direction::Click).map_err(|_| {
+                "A key could not be sent. Check keyboard layout and permissions.".to_string()
+            })
+        },
+        sleep,
+    )
 }
 
 #[cfg(test)]
@@ -80,6 +119,40 @@ mod tests {
     #[test]
     fn preserves_spacing_and_normalizes_newlines() {
         assert_eq!(prepare(" é\r\n\t中\r ", 40).unwrap(), " é\n\t中\n ");
+    }
+
+    #[test]
+    fn resumes_at_every_character_including_indentation() {
+        let draft = prepare("void setup()\r\n{\r\n  \t  λ😀();  \r\n\r\n}\n", 12).unwrap();
+        for cut in 0..draft.chars().count() {
+            let mut output = String::new();
+            let err = send_chars(
+                &draft,
+                12,
+                |c| {
+                    if output.chars().count() == cut {
+                        return Err("stop".into());
+                    }
+                    output.push(c);
+                    Ok(())
+                },
+                |_| {},
+            )
+            .unwrap_err();
+            assert_eq!(err.sent, cut);
+            let suffix: String = draft.chars().skip(err.sent).collect();
+            send_chars(
+                &suffix,
+                12,
+                |c| {
+                    output.push(c);
+                    Ok(())
+                },
+                |_| {},
+            )
+            .unwrap();
+            assert_eq!(output, draft);
+        }
     }
 
     #[test]
@@ -134,7 +207,7 @@ impl X11Target {
         None
     }
 
-    pub fn send(&self, text: &str, delay: u64, stopped: impl Fn() -> bool) -> Result<(), String> {
+    pub fn send(&self, text: &str, delay: u64, stopped: impl Fn() -> bool) -> JobResult {
         use x11rb::protocol::xproto::ConnectionExt;
         send_checked(text, delay, stopped, || {
             let focus = self

@@ -25,4 +25,6 @@ The installer sets up build tools, compiles PasteType and adds it to your app li
 - **Windows, macOS, X11** — Focus the destination and press **Ctrl + Shift + Space**. Change the shortcut in PasteType. Press it again to stop. On macOS, allow Accessibility access.
 - **Wayland** — Click **Type**, then click the destination. If prompted, approve keyboard control and refocus the destination as directed. Keep it focused. Return to PasteType to stop. After approval, closing the window minimizes PasteType. Reopening the launcher reuses the same session. **••• → Quit PasteType** ends the session. Your desktop may ask again after a restart. Use a US keyboard layout with Caps Lock off.
 
+After a partial send, **Resume** continues with the next character, including spaces and tabs. Put the destination cursor where typing stopped. **Type** starts over. Editing or clearing the draft, finishing it, or quitting resets the saved position.
+
 Enter and Tab can submit forms or move focus. Test in a blank editor first.

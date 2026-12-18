@@ -4,6 +4,8 @@ const draft = $('draft'), shortcut = $('shortcut'), type = $('type')
 const defaultKey = 'Control+Shift+Space'
 let combo = '', recording = false, busy = false, summoned = false, binding = false
 let delay = 40, portal = false
+const resume = $('resume')
+let sent = 0
 const label = () => combo.replace('Control','Ctrl').replace(/Key|Digit/,'').replaceAll('+',' + ')
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const motion = () => $('motion').checked && !reduced.matches
@@ -24,14 +26,20 @@ function refresh(message = '', error = false) {
   shortcut.disabled = binding || busy
   $('action').textContent = portal && busy ? 'Stop' : 'Type'
   type.disabled = (!portal && (!combo || busy)) || recording || binding || !draft.value
+  resume.hidden = !sent || busy
+  resume.disabled = resume.hidden || type.disabled
+  type.title = sent && !busy ? 'Type the entire draft from the beginning' : ''
   $('more').disabled = busy
   choices.forEach(button => button.disabled = busy)
   $('erase').disabled = !draft.value || busy
   const n = Array.from(draft.value).length
-  $('count').textContent = n + (n === 1 ? ' character' : ' characters')
+  $('count').textContent = sent && !busy
+    ? sent + ' of ' + n + ' sent · ' + (n - sent) + ' remaining'
+    : n + (n === 1 ? ' character' : ' characters')
   const help = summoned ? 'Returns to the original window.' : 'After Type, click the destination within 2 seconds.'
   const warning = /[\n\t]/.test(draft.value) ? ' Enter or Tab can submit or move focus.' : ''
   $('status').textContent = message || (recording ? 'Use Ctrl, Alt or Super with a letter, number, Space or F1–F12. Esc cancels.'
+    : sent && !busy ? 'Resume continues at the next character. Type starts over.' + warning
     : portal ? 'Wayland · Click Type, then click your destination. Input is selected automatically. Return here to stop.' + warning
     : combo ? help + ' ' + label() + ' stops typing.' + warning : 'Choose a global shortcut to start.')
   $('status').classList.toggle('error', error)
@@ -85,8 +93,8 @@ window.addEventListener('summon', () => {
   refresh()
   draft.focus()
 })
-draft.oninput = () => refresh()
-$('erase').onclick = () => { draft.value = ''; refresh(); draft.focus() }
+draft.oninput = () => { sent = 0; refresh() }
+$('erase').onclick = () => { draft.value = ''; sent = 0; refresh(); draft.focus() }
 const choices = document.querySelectorAll('[data-delay]')
 choices.forEach((button, index) => {
   button.onclick = () => {
@@ -134,18 +142,35 @@ type.onpointermove = e => {
   timer = setTimeout(() => type.style.transform = shift, 95)
 }
 type.onpointerleave = () => { clearTimeout(timer); type.style.transform = ''; lastX = undefined }
-type.onclick = async () => {
+type.onclick = () => {
   if (type.disabled) return
   if (busy && portal) return invoke('stop_typing')
+  return runJob(0)
+}
+resume.onclick = () => {
+  if (!resume.disabled) return runJob(sent)
+}
+async function runJob(start) {
+  // Match Rust chars(), including non-BMP characters and normalized newlines.
+  const chars = Array.from(draft.value.replace(/\r\n?/g, '\n'))
+  const text = chars.slice(start).join('')
   menu(false)
   busy = true
   draft.readOnly = true
   refresh(portal ? 'Waiting for the destination…' : 'Typing… Press ' + label() + ' to stop.')
   let error
   try {
-    await invoke('type_text', {text:draft.value, delay})
+    await invoke('type_text', {text, delay})
+    sent = 0
     if ($('clear').checked) draft.value = ''
-  } catch (e) { error = String(e) }
+  } catch (e) {
+    // A cancelled handoff has sent nothing. Preserve any earlier checkpoint.
+    if (Number.isInteger(e?.sent) && e.sent > 0 && start + e.sent < chars.length) {
+      sent = start + e.sent
+    }
+    error = e?.message || String(e)
+    if (sent) error += ' Resume continues at the next character. Type starts over.'
+  }
   busy = false
   draft.readOnly = false
   refresh(error, !!error)

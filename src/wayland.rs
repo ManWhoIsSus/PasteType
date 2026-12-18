@@ -329,21 +329,21 @@ pub fn send_focused(
     mut focused: impl FnMut() -> Result<bool, String>,
     mut send: impl FnMut(char) -> Result<(), String>,
     wait: impl Fn(Duration),
-) -> Result<(), String> {
-    let total = text.chars().count();
-    for (sent, c) in text.chars().enumerate() {
-        let interrupted =
-            |reason: String| format!("{reason} Sent {sent} of {total} characters. Draft retained.");
-        if stopped() {
-            return Err(interrupted("Typing cancelled.".into()));
-        }
-        if focused().map_err(interrupted)? {
-            return Err(interrupted("PasteType regained focus.".into()));
-        }
-        send(c).map_err(interrupted)?;
-        wait(Duration::from_millis(delay));
-    }
-    Ok(())
+) -> crate::typing::JobResult {
+    crate::typing::send_chars(
+        text,
+        delay,
+        |c| {
+            if stopped() {
+                return Err("Typing cancelled.".into());
+            }
+            if focused()? {
+                return Err("PasteType regained focus.".into());
+            }
+            send(c)
+        },
+        wait,
+    )
 }
 
 #[cfg(test)]
@@ -395,7 +395,7 @@ mod focus_tests {
             },
             |_| {},
         );
-        assert!(result.unwrap_err().contains("Sent 1 of 3"));
+        assert_eq!(result.unwrap_err().sent, 1);
         assert_eq!(sent, "a");
     }
 

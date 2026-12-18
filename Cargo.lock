@@ -2655,6 +2655,7 @@ dependencies = [
  "dbus",
  "enigo",
  "gtk",
+ "serde",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",

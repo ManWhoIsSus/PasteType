@@ -44,3 +44,6 @@ p.error { color:#ffb89f }
 [hidden] { display:none!important }
 #options button { display:block; width:100%; text-align:left }
 #quit { border-top:1px solid #414b43; margin-top:3px }
+
+#resume { margin-left:auto; padding:11px 18px; color:var(--lime); border:1px solid #6a8854 }
+#resume:hover:enabled { background:#303e29 }

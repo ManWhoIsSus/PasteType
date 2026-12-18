@@ -125,7 +125,7 @@ fn dismiss(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn type_text(window: WebviewWindow, text: String, delay: u64) -> Result<(), String> {
+async fn type_text(window: WebviewWindow, text: String, delay: u64) -> typing::JobResult {
     let text = typing::prepare(&text, delay)?;
     let session = window.state::<Session>();
     if !uses_wayland() && session.shortcut.lock().unwrap().is_none() {
@@ -194,7 +194,7 @@ async fn type_text(window: WebviewWindow, text: String, delay: u64) -> Result<()
     }
     if let Err(error) = window.hide() {
         session.busy.store(false, SeqCst);
-        return Err(error.to_string());
+        return Err(error.to_string().into());
     }
     let app = window.app_handle().clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -203,7 +203,7 @@ async fn type_text(window: WebviewWindow, text: String, delay: u64) -> Result<()
         let ticks = if destination.is_some() { 14 } else { 40 };
         for _ in 0..ticks {
             if state.stop.load(SeqCst) {
-                return Err("Cancelled before typing.".to_string());
+                return Err("Cancelled before typing.".into());
             }
             thread::sleep(Duration::from_millis(50));
         }
