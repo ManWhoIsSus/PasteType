@@ -1,32 +1,41 @@
-# <img src="icons/icon.png" width="40" alt=""> PasteType
+# <img src="icons/icon.png" width="42" alt=""> PasteType
 
-Paste text, choose a speed, and click **Type** to send it as keystrokes.
+## About
+
+PasteType types text into the field you choose, one keystroke at a time. It’s handy when you can type in a remote desktop or a browser editor but can’t paste there.
+
+You can pause mid-line and **resume without losing your place**. PasteType keeps the spaces, tabs, and line breaks in your draft.
 
 ## Install
 
-**Linux** (Ubuntu, Debian, Fedora, Arch) **or macOS** · Terminal
+Run the command for your system. The installer sets up the build tools, compiles PasteType, and adds it to your app list. To update, quit PasteType and run the same command again.
+
+**Linux or macOS** (Terminal)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ManWhoIsSus/PasteType/main/install.sh | bash
 ```
 
-**Windows 10/11** · PowerShell with winget
+**Windows 10 or 11** (PowerShell with winget)
 
 ```powershell
 irm https://raw.githubusercontent.com/ManWhoIsSus/PasteType/main/install.ps1 | iex
 ```
 
-The installer sets up build tools, compiles PasteType and adds it to your app list. Allow a few minutes and approve any system prompts. To update, quit PasteType and rerun the command.
+## Try it
 
-## Use
+1. Open PasteType and paste your text.
+2. Pick **Slow**, **Normal**, or **Fast**.
+3. Click **Type**. You have **30 seconds** to click the destination field.
 
-No shortcut is assigned by default. Click **Type**, then click the destination within 30 seconds. PasteType stays open. Return to it or click **Stop** to pause.
+> [!TIP]
+> Click **Stop** to pause. Leave the cursor where typing stopped, then click **Resume** and refocus the field. **Type** starts over. Editing the draft resets your place.
 
-**Always on top** is on by default. Change it in **•••**. PasteType selects X11 or Wayland when you focus the destination.
+Try a blank editor first. **Enter** can run a terminal command, and **Tab** can move the cursor to another field.
 
-- **Windows, macOS, X11** — Optionally click **Set shortcut** and press a key combination. Use it to open PasteType or stop typing. Clear it under **••• → Remove shortcut**. On macOS, allow Accessibility access.
-- **Wayland** — Click **Type**, then click the destination. If prompted, approve keyboard control and refocus the destination as directed. Keep it focused. Return to PasteType to stop. After approval, closing the window minimizes PasteType. Reopening the launcher reuses the same session. **••• → Quit PasteType** ends the session. Your desktop may ask again after a restart. Use a US keyboard layout with Caps Lock off.
+## Settings and permissions
 
-After a partial send, **Resume** continues with the next character, including spaces and tabs. Put the destination cursor where typing stopped. **Type** starts over. Editing or clearing the draft, finishing it, or quitting resets the saved position.
-
-Enter and Tab can submit forms or move focus. Test in a blank editor first.
+- **Shortcuts are optional.** Click **Set shortcut** to choose one. Use it to bring up PasteType or stop typing. Remove it under **••• → Remove shortcut**.
+- **Always on top** is on by default. Turn it off under **•••**.
+- **macOS** may ask for Accessibility access. Allow it so PasteType can send keystrokes.
+- On **Wayland**, use a US keyboard layout with Caps Lock off. If prompted, allow keyboard control and click the field again. Closing the window keeps the approved session open. Choose **••• → Quit PasteType** to end it.
