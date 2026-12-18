@@ -167,3 +167,44 @@ test('Type starts over and editing or clearing invalidates progress', async () =
   e.erase.onclick()
   assert.equal(e.resume.hidden, true)
 })
+
+test('fresh and upgraded installs do not register the former default', async () => {
+  for (const settings of [new Map(), new Map([['shortcut','Control+Shift+Space']])]) {
+    const {elements:e, calls, events} = launch(settings)
+    await tick()
+    assert.equal(calls.some(([name]) => name === 'bind_key'), false)
+    assert.equal(e.shortcut.textContent,'Set shortcut')
+    assert.equal(e.removeShortcut.disabled,true)
+    e.draft.value = '  test'
+    e.draft.oninput()
+    assert.equal(e.type.disabled,false)
+    const job = e.type.onclick()
+    events['typing-manual']()
+    assert.equal(e.action.textContent,'Stop')
+    assert.equal(e.type.disabled,false)
+    await e.type.onclick()
+    await job
+    assert.ok(calls.some(([name]) => name === 'stop_typing'))
+    assert.equal(calls.some(([name]) => ['dismiss','quit'].includes(name)), false)
+    assert.equal(e.action.textContent,'Type')
+  }
+})
+
+test('a deliberately chosen shortcut can be cleared and stays cleared', async () => {
+  const settings = new Map([['shortcut','Alt+KeyX']])
+  const {elements:e,events,calls} = launch(settings)
+  await tick()
+  assert.equal(e.shortcut.textContent, 'Alt + X')
+  e.shortcut.onclick()
+  events.keydown({ctrlKey:true,shiftKey:true,code:'Space',preventDefault(){}})
+  await tick()
+  const next = launch(settings)
+  await tick()
+  assert.equal(next.elements.shortcut.textContent, 'Ctrl + Shift + Space')
+  await e.removeShortcut.onclick()
+  assert.equal(calls.filter(([name]) => name === 'bind_key').at(-1)[1].combo, '')
+  assert.equal(e.shortcut.textContent,'Set shortcut')
+  const after = launch(settings)
+  await tick()
+  assert.equal(after.calls.some(([name]) => name === 'bind_key'),false)
+})

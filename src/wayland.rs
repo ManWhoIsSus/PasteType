@@ -294,34 +294,6 @@ pub fn reuse_or_open<T>(
     Ok((cache.as_ref().expect("connected keyboard"), needed))
 }
 
-pub fn wait_for_target(
-    stopped: impl Fn() -> bool,
-    mut focused: impl FnMut() -> Result<bool, String>,
-    wait: impl Fn(Duration),
-) -> Result<(), String> {
-    let mut armed = false;
-    let mut away = 0;
-    for _ in 0..600 {
-        if stopped() {
-            return Err("Cancelled before typing.".into());
-        }
-        if focused()? {
-            armed = true;
-            away = 0;
-        } else if armed {
-            away += 1;
-            if away >= 10 {
-                break;
-            }
-        }
-        wait(Duration::from_millis(50));
-    }
-    if away < 10 {
-        return Err("Timed out waiting for a destination. No text sent.".into());
-    }
-    Ok(())
-}
-
 pub fn send_focused(
     text: &str,
     delay: u64,
@@ -372,7 +344,7 @@ mod focus_tests {
     #[test]
     fn requires_focus_handoff() {
         for focus in [true, false] {
-            let result = wait_for_target(|| false, || Ok(focus), |_| {});
+            let result = crate::typing::wait_for_target(|| false, || Ok(focus), |_| {});
             assert!(result.is_err());
         }
     }
@@ -401,7 +373,7 @@ mod focus_tests {
 
     #[test]
     fn cancellation_does_not_send() {
-        assert!(wait_for_target(|| true, || Ok(true), |_| {}).is_err());
+        assert!(crate::typing::wait_for_target(|| true, || Ok(true), |_| {}).is_err());
     }
 }
 

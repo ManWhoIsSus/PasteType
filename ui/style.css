@@ -24,7 +24,7 @@ input:checked:active:before { transform:translateX(9px) }
 #editor { background:#202622; border:1px solid #414b43; border-radius:15px; overflow:hidden }
 #editor:focus-within { border-color:#8caf71 }
 textarea { width:100%; background:none; color:inherit; resize:none; border:0; padding:15px 16px; font:16px/24px system-ui,sans-serif; height:126px; display:block; outline:none; caret-color:var(--lime); tab-size:4 }
-textarea::placeholder,.meta,p,#erase,#reset { color:var(--muted) }
+textarea::placeholder,.meta,p,#erase,#removeShortcut { color:var(--muted) }
 .meta { justify-content:space-between; padding:0 8px 5px 16px; font-size:12px }
 footer { justify-content:space-between; margin:17px 0 12px }
 #speeds { position:relative; display:grid; grid-template-columns:repeat(3,76px); padding:4px; background:#0e110f; border-radius:12px; font-size:13px }

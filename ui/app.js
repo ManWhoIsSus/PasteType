@@ -1,7 +1,6 @@
 const $ = id => document.getElementById(id)
 const invoke = window.__TAURI__?.core.invoke
 const draft = $('draft'), shortcut = $('shortcut'), type = $('type')
-const defaultKey = 'Control+Shift+Space'
 let combo = '', recording = false, busy = false, summoned = false, binding = false
 let delay = 40, portal = false
 const resume = $('resume')
@@ -24,8 +23,9 @@ function refresh(message = '', error = false) {
   shortcut.textContent = recording ? 'Press keys…' : label() || 'Set shortcut'
   shortcut.classList.toggle('recording', recording)
   shortcut.disabled = binding || busy
-  $('action').textContent = portal && busy ? 'Stop' : 'Type'
-  type.disabled = (!portal && (!combo || busy)) || recording || binding || !draft.value
+  $('removeShortcut').disabled = !combo || busy || binding
+  $('action').textContent = busy ? 'Stop' : 'Type'
+  type.disabled = recording || binding || !draft.value
   resume.hidden = !sent || busy
   resume.disabled = resume.hidden || type.disabled
   type.title = sent && !busy ? 'Type the entire draft from the beginning' : ''
@@ -41,7 +41,7 @@ function refresh(message = '', error = false) {
   $('status').textContent = message || (recording ? 'Use Ctrl, Alt or Super with a letter, number, Space or F1–F12. Esc cancels.'
     : sent && !busy ? 'Resume continues at the next character. Type starts over.' + warning
     : portal ? 'Wayland · Click Type, then click your destination. Input is selected automatically. Return here to stop.' + warning
-    : combo ? help + ' ' + label() + ' stops typing.' + warning : 'Choose a global shortcut to start.')
+    : combo ? help + ' ' + label() + ' stops typing.' + warning : 'Click Type, then click your destination within 30 seconds. Return here to stop.' + warning)
   $('status').classList.toggle('error', error)
   fit()
 }
@@ -49,13 +49,14 @@ function refresh(message = '', error = false) {
 async function bind(next) {
   recording = false
   binding = true
-  refresh('Registering shortcut…')
+  refresh(next ? 'Registering shortcut…' : 'Removing shortcut…')
   let error
   try {
     if (!invoke) throw 'Open PasteType as a desktop app to register a shortcut.'
     await invoke('bind_key', {combo:next})
     combo = next
-    localStorage.setItem('shortcut', next)
+    if (!next) summoned = false
+    localStorage.setItem('chosenShortcut', next)
   } catch (e) { error = String(e) }
   binding = false
   refresh(error, !!error)
@@ -64,7 +65,7 @@ async function bind(next) {
 
 shortcut.onclick = () => { recording = !recording; refresh() }
 document.addEventListener('keydown', event => {
-  if (busy && portal && event.key === 'Escape') invoke('stop_typing')
+  if (busy && event.key === 'Escape') invoke('stop_typing')
   if (busy || binding) return
   if (event.key === 'Escape') {
     event.preventDefault()
@@ -81,6 +82,7 @@ for (const [event, message] of Object.entries({
   'choose-target': 'Click your destination within 30 seconds. PasteType will detect the input method.',
   'request-keyboard': 'Waiting for Wayland keyboard permission…',
   'keyboard-approved': 'Keyboard connected. Focus PasteType, then click the destination again.',
+  'typing-manual': 'Typing… Return here or click Stop to pause.',
   'typing-x11': 'Typing with X11. Return here to stop.',
   'typing-wayland': 'Typing with the approved Wayland keyboard. Return here to stop.'
 })) {
@@ -118,7 +120,7 @@ document.addEventListener('pointerdown', e => {
   if (!e.target.closest('#options,#more')) menu(false)
   if (recording && e.target !== shortcut) { recording = false; refresh() }
 })
-$('reset').onclick = () => { menu(false); bind(defaultKey) }
+$('removeShortcut').onclick = () => { menu(false); return bind('') }
 for (const id of ['clear','motion']) {
   $(id).checked = localStorage.getItem(id) !== 'false'
   $(id).onchange = () => {
@@ -144,7 +146,7 @@ type.onpointermove = e => {
 type.onpointerleave = () => { clearTimeout(timer); type.style.transform = ''; lastX = undefined }
 type.onclick = () => {
   if (type.disabled) return
-  if (busy && portal) return invoke('stop_typing')
+  if (busy) return invoke('stop_typing')
   return runJob(0)
 }
 resume.onclick = () => {
@@ -157,7 +159,7 @@ async function runJob(start) {
   menu(false)
   busy = true
   draft.readOnly = true
-  refresh(portal ? 'Waiting for the destination…' : 'Typing… Press ' + label() + ' to stop.')
+  refresh(portal || !combo ? 'Click your destination within 30 seconds.' : 'Typing… Press ' + label() + ' to stop.')
   let error
   try {
     await invoke('type_text', {text, delay})
@@ -195,6 +197,10 @@ async function start() {
     portal = await invoke('uses_wayland')
     if (portal) shortcut.title = 'Shortcut for X11 windows. Use the task switcher for native Wayland apps.'
   }
-  await bind(localStorage.getItem('shortcut') || defaultKey)
+  // Old builds wrote the factory shortcut even when the user never chose it.
+  const legacy = localStorage.getItem('shortcut')
+  const saved = localStorage.getItem('chosenShortcut') ?? (legacy === 'Control+Shift+Space' ? '' : legacy)
+  if (saved) await bind(saved)
+  else { refresh(); draft.focus() }
 }
 start().catch(e => refresh(String(e), true)).finally(() => document.body.classList.remove('loading'))

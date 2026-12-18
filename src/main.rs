@@ -71,13 +71,23 @@ fn reveal(window: &WebviewWindow) {
 
 #[tauri::command]
 fn bind_key(app: AppHandle, combo: String) -> Result<(), String> {
-    if !has_x_shortcuts() {
-        return Err("No X11 shortcuts available. Use the app window to type.".into());
-    }
     let state = app.state::<Session>();
     let mut previous = state.shortcut.lock().unwrap();
     if previous.as_ref() == Some(&combo) {
         return Ok(());
+    }
+    if combo.is_empty() {
+        if let Some(old) = previous.as_ref() {
+            app.global_shortcut()
+                .unregister(old.as_str())
+                .map_err(|_| "Could not remove the shortcut.")?;
+        }
+        *previous = None;
+        *state.destination.lock().unwrap() = None;
+        return Ok(());
+    }
+    if !has_x_shortcuts() {
+        return Err("No X11 shortcuts available. Use the app window to type.".into());
     }
     let shortcuts = app.global_shortcut();
     shortcuts
@@ -118,7 +128,7 @@ fn resize_editor(window: WebviewWindow, height: u32) -> Result<(), String> {
 
 #[tauri::command]
 fn dismiss(window: WebviewWindow) -> Result<(), String> {
-    if uses_wayland() {
+    if uses_wayland() || window.state::<Session>().shortcut.lock().unwrap().is_none() {
         return window.minimize().map_err(|e| e.to_string());
     }
     window.hide().map_err(|e| e.to_string())
@@ -128,10 +138,12 @@ fn dismiss(window: WebviewWindow) -> Result<(), String> {
 async fn type_text(window: WebviewWindow, text: String, delay: u64) -> typing::JobResult {
     let text = typing::prepare(&text, delay)?;
     let session = window.state::<Session>();
-    if !uses_wayland() && session.shortcut.lock().unwrap().is_none() {
-        return Err("Set a shortcut first so you can stop typing.".into());
-    }
-    let destination = session.destination.lock().unwrap().clone().transpose()?;
+    let manual = session.shortcut.lock().unwrap().is_none();
+    let destination = if manual {
+        None
+    } else {
+        session.destination.lock().unwrap().clone().transpose()?
+    };
     if session.busy.swap(true, SeqCst) {
         return Err("Already typing.".into());
     }
@@ -149,7 +161,7 @@ async fn type_text(window: WebviewWindow, text: String, delay: u64) -> typing::J
                     .map_err(|e| e.to_string())
             };
             notify("choose-target")?;
-            wayland::wait_for_target(&stopped, focused, thread::sleep)?;
+            typing::wait_for_target(&stopped, focused, thread::sleep)?;
             // Probe after focus leaves PasteType, never while the panel itself
             // is the active XWayland window. Never retry partially sent text.
             if let Some(target) = typing::X11Target::detect() {
@@ -175,7 +187,7 @@ async fn type_text(window: WebviewWindow, text: String, delay: u64) -> typing::J
                 // into its previous destination without a fresh handoff.
                 let _ = panel.set_focus();
                 notify("keyboard-approved")?;
-                wayland::wait_for_target(&stopped, focused, thread::sleep)?;
+                typing::wait_for_target(&stopped, focused, thread::sleep)?;
             }
             notify("typing-wayland")?;
             wayland::send_focused(
@@ -186,6 +198,27 @@ async fn type_text(window: WebviewWindow, text: String, delay: u64) -> typing::J
                 |c| keyboard.click(c),
                 thread::sleep,
             )
+        })
+        .await
+        .unwrap_or_else(|_| Err("Keyboard worker stopped unexpectedly.".into()));
+        session.busy.store(false, SeqCst);
+        return result;
+    }
+    if manual {
+        // Without a hotkey the panel must remain accessible, including Stop.
+        let panel = window.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            let state = panel.state::<Session>();
+            let stopped = || state.stop.load(SeqCst);
+            let focused = || panel.is_focused().map_err(|e| e.to_string());
+            typing::wait_for_target(&stopped, focused, thread::sleep)?;
+            let target = typing::target()?;
+            panel
+                .eval("window.dispatchEvent(new Event('typing-manual'))")
+                .map_err(|e| e.to_string())?;
+            typing::send(&text, delay, Some(target), || {
+                stopped() || focused().unwrap_or(true)
+            })
         })
         .await
         .unwrap_or_else(|_| Err("Keyboard worker stopped unexpectedly.".into()));
