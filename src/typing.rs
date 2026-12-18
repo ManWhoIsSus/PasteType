@@ -117,7 +117,9 @@ fn send_checked(
 ) -> JobResult {
     let mut keyboard = Enigo::new(&Settings::default())
         .map_err(|_| "Keyboard access failed. Check input permissions.")?;
-    send_chars(
+    #[cfg(target_os = "linux")]
+    let mut keys = crate::linux_keys::x11_stream(&mut keyboard)?;
+    let result = send_chars(
         text,
         delay,
         |c| {
@@ -127,17 +129,32 @@ fn send_checked(
             if !matches()? {
                 return Err("Destination changed. Typing stopped.".into());
             }
-            let key = match c {
-                '\n' => Key::Return,
-                '\t' => Key::Tab,
-                other => Key::Unicode(other),
-            };
-            keyboard.key(key, Direction::Click).map_err(|_| {
-                "A key could not be sent. Check keyboard layout and permissions.".to_string()
-            })
+            #[cfg(target_os = "linux")]
+            {
+                keys.click(c)
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                enigo_click(&mut keyboard, c)
+            }
         },
         sleep,
-    )
+    );
+    #[cfg(target_os = "linux")]
+    return keys.finish(result, text);
+    #[cfg(not(target_os = "linux"))]
+    result
+}
+
+pub fn enigo_click(keyboard: &mut Enigo, c: char) -> Result<(), String> {
+    let key = match c {
+        '\n' => Key::Return,
+        '\t' => Key::Tab,
+        other => Key::Unicode(other),
+    };
+    keyboard
+        .key(key, Direction::Click)
+        .map_err(|_| "A key could not be sent. Check keyboard layout and permissions.".to_string())
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod diagnostics;
+#[cfg(target_os = "linux")]
+mod linux_keys;
 mod typing;
 #[cfg(target_os = "linux")]
 mod wayland;
@@ -190,14 +192,17 @@ async fn type_text(window: WebviewWindow, text: String, delay: u64) -> typing::J
                 typing::wait_for_target(&stopped, focused, thread::sleep)?;
             }
             notify("typing-wayland")?;
-            wayland::send_focused(
+            let mut keys =
+                linux_keys::Stream::new(|key, down| keyboard.event(key, down), thread::sleep);
+            let result = wayland::send_focused(
                 &text,
                 delay,
                 stopped,
                 focused,
-                |c| keyboard.click(c),
+                |c| keys.click(c),
                 thread::sleep,
-            )
+            );
+            keys.finish(result, &text)
         })
         .await
         .unwrap_or_else(|_| Err("Keyboard worker stopped unexpectedly.".into()));

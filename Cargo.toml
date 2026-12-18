@@ -20,7 +20,7 @@ custom-protocol = ["tauri/custom-protocol"]
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
 gtk = "0.19"
-x11rb = "0.13"
+x11rb = { version = "0.13", features = ["xtest"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 xkbcommon = "0.8"

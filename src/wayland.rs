@@ -164,22 +164,18 @@ impl Keyboard {
         Ok(keyboard)
     }
 
-    pub fn click(&self, c: char) -> Result<(), String> {
-        let proxy = self.bus.with_proxy(BUS, ROOT, TIMEOUT);
-        let method = if c.is_ascii() {
-            "NotifyKeyboardKeycode"
-        } else {
-            "NotifyKeyboardKeysym"
+    pub fn event(&self, key: crate::linux_keys::Key, down: bool) -> Result<(), String> {
+        use crate::linux_keys::Key;
+        let (method, symbol) = match key {
+            Key::Physical(code) => ("NotifyKeyboardKeycode", i32::from(code)),
+            Key::Unicode(c) => ("NotifyKeyboardKeysym", keysym(c)),
         };
-        emit_char(c, |symbol, state| {
-            let result: Result<(), _> =
-                proxy.method_call(REMOTE, method, (&self.path, PropMap::new(), symbol, state));
-            result.map_err(error)?;
-            if symbol == SHIFT_L && state == 1 {
-                std::thread::sleep(Duration::from_millis(8));
-            }
-            Ok(())
-        })
+        let result: Result<(), _> = self.bus.with_proxy(BUS, ROOT, TIMEOUT).method_call(
+            REMOTE,
+            method,
+            (&self.path, PropMap::new(), symbol, u32::from(down)),
+        );
+        result.map_err(error)
     }
 }
 
@@ -195,47 +191,6 @@ impl Drop for Keyboard {
 
 fn granted(data: &PropMap) -> bool {
     data.get("devices").and_then(|v| v.0.as_u64()).unwrap_or(0) & u64::from(KEYBOARD) != 0
-}
-
-// Linux evdev codes (not XKB keycodes, which include an offset of 8).
-const SHIFT_L: i32 = 42;
-
-fn physical_key(c: char) -> Option<(i32, bool)> {
-    for (first, plain, shifted) in [
-        (2, "1234567890-=", "!@#$%^&*()_+"),
-        (16, "qwertyuiop[]", "QWERTYUIOP{}"),
-        (30, "asdfghjkl;'`", "ASDFGHJKL:\"~"),
-        (43, "\\zxcvbnm,./", "|ZXCVBNM<>?"),
-    ] {
-        if let Some(offset) = plain.find(c) {
-            return Some((first + offset as i32, false));
-        }
-        if let Some(offset) = shifted.find(c) {
-            return Some((first + offset as i32, true));
-        }
-    }
-    match c {
-        '\n' => Some((28, false)),
-        '\t' => Some((15, false)),
-        ' ' => Some((57, false)),
-        _ => None,
-    }
-}
-
-fn emit_char(c: char, mut event: impl FnMut(i32, u32) -> Result<(), String>) -> Result<(), String> {
-    let (symbol, shift) = if c.is_ascii() {
-        physical_key(c).ok_or("Unsupported control character.")?
-    } else {
-        (keysym(c), false)
-    };
-    if shift {
-        event(SHIFT_L, 1)?;
-    }
-    // Always attempt both releases, even if the portal reports a send error.
-    let pressed = event(symbol, 1);
-    let released = event(symbol, 0);
-    let unshifted = if shift { event(SHIFT_L, 0) } else { Ok(()) };
-    pressed.and(released).and(unshifted)
 }
 
 fn keysym(c: char) -> i32 {
@@ -374,62 +329,5 @@ mod focus_tests {
     #[test]
     fn cancellation_does_not_send() {
         assert!(crate::typing::wait_for_target(|| true, || Ok(true), |_| {}).is_err());
-    }
-}
-
-#[cfg(test)]
-mod keyboard_tests {
-    use super::*;
-    use xkbcommon::xkb;
-
-    // Feed actual evdev press/release events to an independent US XKB state.
-    fn round_trip(input: &str) {
-        let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
-        let map = xkb::Keymap::new_from_names(
-            &ctx,
-            "evdev",
-            "pc105",
-            "us",
-            "",
-            None,
-            xkb::KEYMAP_COMPILE_NO_FLAGS,
-        )
-        .unwrap();
-        let mut state = xkb::State::new(&map);
-        let mut output = String::new();
-        for c in input.chars() {
-            emit_char(c, |sym, down| {
-                let code = xkb::Keycode::new(sym as u32 + 8);
-                if down == 1 {
-                    state.update_key(code, xkb::KeyDirection::Down);
-                    output.push_str(&state.key_get_utf8(code).replace('\r', "\n"));
-                } else {
-                    state.update_key(code, xkb::KeyDirection::Up);
-                }
-                Ok(())
-            })
-            .unwrap();
-        }
-        assert_eq!(output, input);
-    }
-
-    #[test]
-    fn us_keyboard_preserves_code_and_printable_ascii() {
-        round_trip("void setup()\n{\n  pinMode(A1, OUTPUT);\n  digitalWrite(A0,HIGH);\n}\n");
-        round_trip(&(' '..='~').collect::<String>());
-    }
-
-    #[test]
-    fn releases_shift_after_key_error() {
-        let mut events = vec![];
-        let result = emit_char('(', |sym, down| {
-            events.push((sym, down));
-            if events.len() == 2 {
-                return Err("failed".into());
-            }
-            Ok(())
-        });
-        assert!(result.is_err());
-        assert_eq!(events, [(SHIFT_L, 1), (10, 1), (10, 0), (SHIFT_L, 0)]);
     }
 }
