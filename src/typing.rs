@@ -6,24 +6,30 @@ pub fn prepare(text: &str, delay: u64) -> Result<String, String> {
         return Err("Enter text and select a speed.".into());
     }
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    if text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
         return Err("Remove unsupported control characters first.".into());
     }
     Ok(text)
 }
 
 pub fn target() -> Result<String, String> {
-    let w = active_win_pos_rs::get_active_window()
-        .map_err(|_| "Could not identify the active window. Check desktop permissions.")?;
+    let w =
+        active_win_pos_rs::get_active_window().map_err(|_| crate::diagnostics::focus_error())?;
     if w.process_id == u64::from(std::process::id()) {
         return Err("Select a destination outside PasteType.".into());
     }
     Ok(format!("{}:{}", w.process_id, w.window_id))
 }
 
-pub fn send(text: &str, delay: u64, expected: Option<String>, stopped: impl Fn() -> bool)
-    -> Result<(), String>
-{
+pub fn send(
+    text: &str,
+    delay: u64,
+    expected: Option<String>,
+    stopped: impl Fn() -> bool,
+) -> Result<(), String> {
     let mut keyboard = Enigo::new(&Settings::default())
         .map_err(|_| "Keyboard access failed. Check input permissions.")?;
     let destination = match expected {
@@ -42,7 +48,8 @@ pub fn send(text: &str, delay: u64, expected: Option<String>, stopped: impl Fn()
             '\t' => Key::Tab,
             other => Key::Unicode(other),
         };
-        keyboard.key(key, Direction::Click)
+        keyboard
+            .key(key, Direction::Click)
             .map_err(|_| "A key could not be sent. Check keyboard layout and permissions.")?;
         sleep(Duration::from_millis(delay));
     }

@@ -3,7 +3,7 @@ const invoke = window.__TAURI__?.core.invoke
 const draft = $('draft'), shortcut = $('shortcut'), type = $('type')
 const defaultKey = 'Control+Shift+Space'
 let combo = '', recording = false, busy = false, summoned = false, binding = false
-let delay = 40
+let delay = 40, portal = false
 const label = () => combo.replace('Control','Ctrl').replace(/Key|Digit/,'').replaceAll('+',' + ')
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const motion = () => $('motion').checked && !reduced.matches
@@ -22,13 +22,17 @@ function refresh(message = '', error = false) {
   shortcut.textContent = recording ? 'Press keys…' : label() || 'Set shortcut'
   shortcut.classList.toggle('recording', recording)
   shortcut.disabled = binding || busy
-  type.disabled = !combo || busy || recording || binding || !draft.value
+  $('action').textContent = portal && busy ? 'Stop' : 'Type'
+  type.disabled = (!portal && (!combo || busy)) || recording || binding || !draft.value
+  $('more').disabled = busy
+  choices.forEach(button => button.disabled = busy)
   $('erase').disabled = !draft.value || busy
   const n = Array.from(draft.value).length
   $('count').textContent = n + (n === 1 ? ' character' : ' characters')
   const help = summoned ? 'Returns to the original window.' : 'After Type, click the destination within 2 seconds.'
   const warning = /[\n\t]/.test(draft.value) ? ' Enter or Tab can submit or move focus.' : ''
   $('status').textContent = message || (recording ? 'Use Ctrl, Alt or Super with a letter, number, Space or F1–F12. Esc cancels.'
+    : portal ? 'Wayland · Allow keyboard control, then click your target. Typing follows focus. Return here to stop.' + warning
     : combo ? help + ' ' + label() + ' stops typing.' + warning : 'Choose a global shortcut to start.')
   $('status').classList.toggle('error', error)
   fit()
@@ -52,6 +56,7 @@ async function bind(next) {
 
 shortcut.onclick = () => { recording = !recording; refresh() }
 document.addEventListener('keydown', event => {
+  if (busy && portal && event.key === 'Escape') invoke('stop_typing')
   if (busy || binding) return
   if (event.key === 'Escape') {
     event.preventDefault()
@@ -63,6 +68,9 @@ document.addEventListener('keydown', event => {
     const next = shortcutFor(event)
     if (next && !event.repeat) bind(next)
   }
+})
+window.addEventListener('choose-target', () => {
+  if (busy) refresh('Click PasteType first if inactive, then click the destination within 30 seconds. Return here to stop.')
 })
 window.addEventListener('summon', () => {
   recording = false
@@ -122,9 +130,11 @@ type.onpointermove = e => {
 type.onpointerleave = () => { clearTimeout(timer); type.style.transform = ''; lastX = undefined }
 type.onclick = async () => {
   if (type.disabled) return
+  if (busy && portal) return invoke('stop_typing')
+  menu(false)
   busy = true
   draft.readOnly = true
-  refresh('Typing… Press ' + label() + ' to stop.')
+  refresh(portal ? 'Waiting for keyboard permission…' : 'Typing… Press ' + label() + ' to stop.')
   let error
   try {
     await invoke('type_text', {text:draft.value, delay})
@@ -136,4 +146,9 @@ type.onclick = async () => {
   draft.focus()
 }
 document.body.classList.add('loading')
-bind(localStorage.getItem('shortcut') || defaultKey).finally(() => document.body.classList.remove('loading'))
+async function start() {
+  if (invoke) portal = await invoke('uses_portal')
+  if (portal) shortcut.title = 'Shortcut for X11 apps only. Use the task switcher in native Wayland apps.'
+  await bind(localStorage.getItem('shortcut') || defaultKey)
+}
+start().catch(e => refresh(String(e), true)).finally(() => document.body.classList.remove('loading'))

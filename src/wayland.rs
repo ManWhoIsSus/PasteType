@@ -1,0 +1,259 @@
+//! One keyboard-only RemoteDesktop session per explicit Type action.
+//! The private connection stays open across all three asynchronous requests.
+use dbus::{
+    arg::{AppendAll, PropMap, Variant},
+    blocking::Connection,
+    MessageType, Path,
+};
+use std::time::{Duration, Instant};
+
+const BUS: &str = "org.freedesktop.portal.Desktop";
+const ROOT: &str = "/org/freedesktop/portal/desktop";
+const REMOTE: &str = "org.freedesktop.portal.RemoteDesktop";
+const KEYBOARD: u32 = 1;
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+fn error(e: dbus::Error) -> String {
+    format!("Wayland keyboard portal unavailable: {e}")
+}
+
+fn request(
+    bus: &Connection,
+    method: &str,
+    args: impl AppendAll,
+    stopped: &impl Fn() -> bool,
+) -> Result<PropMap, String> {
+    let proxy = bus.with_proxy(BUS, ROOT, TIMEOUT);
+    let (path,): (Path<'static>,) = proxy.method_call(REMOTE, method, args).map_err(error)?;
+    // Portal responses are unicast to this connection, including responses
+    // queued before the method returned. Match the exact request object.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        if stopped() || Instant::now() >= deadline {
+            let _: Result<(), _> = bus.with_proxy(BUS, &path, TIMEOUT).method_call(
+                "org.freedesktop.portal.Request",
+                "Close",
+                (),
+            );
+            return Err("Keyboard request stopped or timed out.".into());
+        }
+        let Some(msg) = bus
+            .channel()
+            .blocking_pop_message(Duration::from_millis(80))
+            .map_err(error)?
+        else {
+            continue;
+        };
+        if msg.msg_type() != MessageType::Signal
+            || msg.path().as_ref() != Some(&path)
+            || msg.interface().as_deref() != Some("org.freedesktop.portal.Request")
+            || msg.member().as_deref() != Some("Response")
+        {
+            continue;
+        }
+        let (code, data) = msg.read2::<u32, PropMap>().map_err(|e| e.to_string())?;
+        return match code {
+            0 => Ok(data),
+            1 => Err("Keyboard permission cancelled. No text sent.".into()),
+            _ => Err(format!(
+                "The desktop declined {method}. Check remote desktop support."
+            )),
+        };
+    }
+}
+
+pub struct Keyboard {
+    bus: Connection,
+    path: Path<'static>,
+}
+
+impl Keyboard {
+    pub fn open(stopped: &impl Fn() -> bool) -> Result<Self, String> {
+        let bus = Connection::new_session().map_err(error)?;
+        let mut options = PropMap::new();
+        options.insert(
+            "session_handle_token".into(),
+            Variant(Box::new("pastetype".to_string())),
+        );
+        let created = request(&bus, "CreateSession", (options,), stopped)?;
+        let handle = created
+            .get("session_handle")
+            .and_then(|v| v.0.as_str())
+            .ok_or("Missing portal session handle.")?;
+        let path = Path::new(handle.to_owned())?;
+        let keyboard = Self { bus, path };
+        let mut options = PropMap::new();
+        options.insert("types".into(), Variant(Box::new(KEYBOARD)));
+        request(
+            &keyboard.bus,
+            "SelectDevices",
+            (&keyboard.path, options),
+            stopped,
+        )?;
+        let grant = request(
+            &keyboard.bus,
+            "Start",
+            (&keyboard.path, "", PropMap::new()),
+            stopped,
+        )?;
+        if !granted(&grant) {
+            return Err("The desktop did not grant keyboard access.".into());
+        }
+        Ok(keyboard)
+    }
+
+    pub fn click(&self, c: char) -> Result<(), String> {
+        let proxy = self.bus.with_proxy(BUS, ROOT, TIMEOUT);
+        for state in [1u32, 0] {
+            let result: Result<(), _> = proxy.method_call(
+                REMOTE,
+                "NotifyKeyboardKeysym",
+                (&self.path, PropMap::new(), keysym(c), state),
+            );
+            result.map_err(error)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        let _: Result<(), _> = self.bus.with_proxy(BUS, &self.path, TIMEOUT).method_call(
+            "org.freedesktop.portal.Session",
+            "Close",
+            (),
+        );
+    }
+}
+
+fn granted(data: &PropMap) -> bool {
+    data.get("devices").and_then(|v| v.0.as_u64()).unwrap_or(0) & u64::from(KEYBOARD) != 0
+}
+
+fn keysym(c: char) -> i32 {
+    match c {
+        '\n' => 0xff0d,
+        '\t' => 0xff09,
+        '\u{0}'..='\u{ff}' => c as i32,
+        _ => 0x01000000 | c as i32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_keysyms() {
+        assert_eq!(keysym('A'), 65);
+        assert_eq!(keysym('é'), 233);
+        assert_eq!(keysym('中'), 0x01004e2d);
+        assert_eq!(keysym('\n'), 0xff0d);
+        assert_eq!(keysym('\t'), 0xff09);
+    }
+
+    #[test]
+    fn requires_keyboard_grant() {
+        let mut data = PropMap::new();
+        assert!(!granted(&data));
+        for devices in 0..8u32 {
+            data.insert("devices".into(), Variant(Box::new(devices)));
+            assert_eq!(granted(&data), devices & 1 != 0);
+        }
+    }
+}
+
+// A portal grant does not identify the destination. Require focus to return
+// from the consent dialog and then leave PasteType before sending any key.
+pub fn type_after_focus_change(
+    text: &str,
+    delay: u64,
+    stopped: impl Fn() -> bool,
+    mut focused: impl FnMut() -> Result<bool, String>,
+    mut send: impl FnMut(char) -> Result<(), String>,
+    wait: impl Fn(Duration),
+) -> Result<(), String> {
+    let mut armed = false;
+    let mut away = 0;
+    for _ in 0..600 {
+        if stopped() {
+            return Err("Cancelled before typing.".into());
+        }
+        if focused()? {
+            armed = true;
+            away = 0;
+        } else if armed {
+            away += 1;
+            if away >= 10 {
+                break;
+            }
+        }
+        wait(Duration::from_millis(50));
+    }
+    if away < 10 {
+        return Err("Timed out waiting for a destination. No text sent.".into());
+    }
+    for c in text.chars() {
+        if stopped() || focused()? {
+            return Err("Typing stopped. The draft is unchanged.".into());
+        }
+        send(c)?;
+        wait(Duration::from_millis(delay));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::*;
+
+    #[test]
+    fn requires_focus_handoff() {
+        for focus in [true, false] {
+            let result = type_after_focus_change(
+                "abc",
+                12,
+                || false,
+                || Ok(focus),
+                |_| panic!("must not type"),
+                |_| {},
+            );
+            assert!(result.is_err());
+        }
+    }
+
+    #[test]
+    fn stops_when_panel_regains_focus() {
+        let mut calls = 0;
+        let mut sent = String::new();
+        let result = type_after_focus_change(
+            "abc",
+            12,
+            || false,
+            || {
+                calls += 1;
+                Ok(calls == 2 || calls == 14)
+            },
+            |c| {
+                sent.push(c);
+                Ok(())
+            },
+            |_| {},
+        );
+        assert!(result.is_err());
+        assert_eq!(sent, "a");
+    }
+
+    #[test]
+    fn cancellation_does_not_send() {
+        assert!(type_after_focus_change(
+            "x",
+            12,
+            || true,
+            || Ok(true),
+            |_| panic!("must not type"),
+            |_| {}
+        )
+        .is_err());
+    }
+}

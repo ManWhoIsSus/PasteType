@@ -1,8 +1,21 @@
 # PasteType
 
-A Rust desktop utility that sends a draft one key at a time. The interface runs in a Tauri webview. Rust registers the global shortcut, checks the foreground window and sends synthetic keyboard events with Enigo.
+A Rust desktop utility that sends a draft one key at a time. The interface runs in a Tauri webview. Rust registers the global shortcut, sends keyboard events through the desktop portal on Wayland and uses foreground-window checks and Enigo on X11, Windows and macOS.
 
-## Use
+## Native Wayland, including Firefox and Chromium
+
+Launch PasteType normally. It selects the [Remote Desktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) automatically in a Wayland session. Use a desktop with a running portal backend that supports keyboard control. On Ubuntu GNOME this is provided by xdg-desktop-portal and xdg-desktop-portal-gnome.
+
+1. Open a blank browser text field and place PasteType beside it. Paste a short test string and click **Type**.
+2. Approve keyboard control in the desktop dialog. PasteType requests only a keyboard for this job. It closes the session when the job ends.
+3. Wait for the destination prompt. If PasteType is inactive, click its title bar first. Click the destination within 30 seconds. Typing starts after about half a second away from PasteType.
+4. Return to PasteType to stop typing. The **Stop** button or Escape also cancels a pending request. After cancellation the full draft remains, including any text already sent.
+
+**Typing follows keyboard focus.** Wayland does not give this backend an identity for other windows. Switching to a different app or tab can redirect the remaining text. Avoid switching until finished. Enter and Tab can submit a form or change focus. Characters unavailable on your keyboard layout may be skipped by the compositor.
+
+Global shortcuts on Linux use X11 and may only work with XWayland windows. In native Wayland apps use the task switcher to open PasteType. Escape minimizes the idle window.
+
+## X11, Windows and macOS
 
 1. Launch PasteType. Click the shortcut in the upper right, then press your preferred combination. The default is **Ctrl + Shift + Space**. Use Ctrl, Alt or Super (Command on macOS) with a letter, digit, Space or F1–F12. Shift is optional. Escape cancels recording.
 2. Press **Esc** to hide the window. Click a text field in another app and press your shortcut.
@@ -19,7 +32,7 @@ Install stable Rust with Cargo and the platform prerequisites for Tauri 2.
 
 - Windows requires the MSVC C++ build tools, Windows SDK and WebView2 runtime.
 - macOS requires Xcode command line tools. Allow Accessibility access for keyboard control. Foreground window detection may also require Screen Recording permission.
-- Linux targets an X11 session. Native Wayland is unsupported. On Ubuntu 24.04 install the packages below.
+- Linux supports X11 and Wayland. On Ubuntu 24.04 install the packages below.
 
 ```sh
 sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libxcb1-dev libxkbcommon-x11-dev libxtst-dev
@@ -31,4 +44,4 @@ From the repository root run `cargo run --release`. The executable is under `tar
 
 Run `cargo test` for text validation and `node --test tests/ui.test.js` with Node 22 for UI logic with a simulated native bridge. GitHub Actions is configured to test and compile on Windows, macOS and Linux.
 
-For a desktop smoke test, change the shortcut, restart, and summon PasteType from a blank editor. Check punctuation, uppercase letters, multiline text and a long draft. Test cancellation at slow speed, then switch windows mid-job and confirm the next window gets no further text. Test a shortcut already reserved by another application.
+For a non-Wayland desktop smoke test, change the shortcut, restart, and summon PasteType from a blank editor. Check punctuation, uppercase letters, multiline text and a long draft. Test cancellation at slow speed, then switch windows mid-job and confirm the next window gets no further text. Test a shortcut already reserved by another application.

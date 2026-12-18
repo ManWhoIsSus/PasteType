@@ -11,7 +11,7 @@ test('shortcut requires a modifier and accepts supported physical keys', () => {
   assert.equal(shortcutFor({metaKey:true,code:'F12'}), 'Super+F12')
 })
 
-function launch(store = new Map()) {
+function launch(store = new Map(), portal = false) {
   const calls = [], events = {}, elements = {}
   const html = fs.readFileSync('ui/index.html','utf8')
   function element() {
@@ -24,6 +24,7 @@ function launch(store = new Map()) {
   const context = vm.createContext({
     window:{__TAURI__:{core:{async invoke(name,args) {
       calls.push([name,args])
+      if (name === 'uses_portal') return portal
       if (args?.combo === 'Alt+KeyZ') throw 'Unavailable'
       if (args?.text === 'stop') throw 'Cancelled'
     }}},addEventListener:(name,fn)=>events[name]=fn},
@@ -48,7 +49,9 @@ test('record, reject a conflict, reload the saved shortcut', async () => {
     assert.equal(elements.shortcut.textContent,'Alt + V')
   }
   assert.equal(elements.status.textContent,'Unavailable')
-  assert.equal(launch(store).calls.find(([name])=>name==='bind_key')[1].combo,'Alt+KeyV')
+  const restarted = launch(store)
+  await tick()
+  assert.equal(restarted.calls.find(([name])=>name==='bind_key')[1].combo,'Alt+KeyV')
 })
 
 test('resize, select speed, send exact draft, clear only on success', async () => {
@@ -72,4 +75,21 @@ test('resize, select speed, send exact draft, clear only on success', async () =
   await e.type.onclick()
   assert.equal(e.draft.value,'stop')
   assert.equal(e.status.textContent,'Cancelled')
+})
+
+test('Wayland can type and stop even when shortcut registration fails', async () => {
+  const {elements:e, calls, events} = launch(new Map([['shortcut','Alt+KeyZ']]), true)
+  await tick()
+  e.draft.value = 'hello'
+  e.draft.oninput()
+  assert.equal(e.type.disabled, false)
+  assert.match(e.status.textContent, /Wayland/)
+  const job = e.type.onclick()
+  events['choose-target']()
+  assert.match(e.status.textContent, /30 seconds/)
+  assert.equal(e.action.textContent, 'Stop')
+  await e.type.onclick()
+  await job
+  assert.ok(calls.some(([name]) => name === 'stop_typing'))
+  assert.equal(e.action.textContent, 'Type')
 })
