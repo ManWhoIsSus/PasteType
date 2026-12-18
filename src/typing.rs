@@ -16,7 +16,7 @@ pub fn target() -> Result<String, String> {
     let w = active_win_pos_rs::get_active_window()
         .map_err(|_| "Could not identify the active window. Check desktop permissions.")?;
     if w.process_id == u64::from(std::process::id()) {
-        return Err("Select a destination outside Keyloom.".into());
+        return Err("Select a destination outside PasteType.".into());
     }
     Ok(format!("{}:{}", w.process_id, w.window_id))
 }

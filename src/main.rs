@@ -111,5 +111,5 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![bind_key, resize_editor, dismiss, type_text])
         .run(tauri::generate_context!())
-        .expect("Could not start Keyloom");
+        .expect("Could not start PasteType");
 }

@@ -1,12 +1,12 @@
 {
-  "productName": "Keyloom",
+  "productName": "PasteType",
   "version": "0.1.0",
-  "identifier": "app.keyloom.desktop",
+  "identifier": "app.pastetype.desktop",
   "build": { "frontendDist": "ui" },
   "app": {
     "withGlobalTauri": true,
     "windows": [{
-      "title": "Keyloom", "width": 560, "height": 364,
+      "title": "PasteType", "width": 560, "height": 364,
       "center": true, "resizable": false, "maximizable": false
     }],
     "security": {

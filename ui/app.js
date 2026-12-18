@@ -40,7 +40,7 @@ async function bind(next) {
   refresh('Registering shortcut…')
   let error
   try {
-    if (!invoke) throw 'Open Keyloom as a desktop app to register a shortcut.'
+    if (!invoke) throw 'Open PasteType as a desktop app to register a shortcut.'
     await invoke('bind_key', {combo:next})
     combo = next
     localStorage.setItem('shortcut', next)
