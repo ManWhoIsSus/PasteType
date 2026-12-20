@@ -12,7 +12,7 @@ linux_deps() {
   esac
   if command -v apt-get >/dev/null; then
     local packages=(build-essential pkg-config curl ca-certificates libwebkit2gtk-4.1-dev
-      libdbus-1-dev librsvg2-dev libxdo-dev libxcb1-dev libxkbcommon-x11-dev
+      libdbus-1-dev libxcb1-dev libxkbcommon-x11-dev
       libxtst-dev xdg-desktop-portal "${portal[@]}")
     local pkg
     for pkg in "${packages[@]}"; do
@@ -24,12 +24,12 @@ linux_deps() {
     done
   elif command -v dnf >/dev/null; then
     sudo dnf install -y gcc gcc-c++ make pkgconf-pkg-config curl webkit2gtk4.1-devel \
-      dbus-devel librsvg2-devel libxdo-devel libxcb-devel libxkbcommon-x11-devel libXtst-devel xdg-desktop-portal "${portal[@]}"
+      dbus-devel libxcb-devel libxkbcommon-x11-devel libXtst-devel xdg-desktop-portal "${portal[@]}"
   elif command -v pacman >/dev/null; then
-    sudo pacman -S --needed --noconfirm base-devel curl webkit2gtk-4.1 dbus librsvg \
-      xdotool libxcb libxkbcommon-x11 libxtst xdg-desktop-portal "${portal[@]}"
+    sudo pacman -S --needed --noconfirm base-devel curl webkit2gtk-4.1 dbus \
+      libxcb libxkbcommon-x11 libxtst xdg-desktop-portal "${portal[@]}"
   else
-    echo "Install the WebKitGTK 4.1, X11, DBus and libxdo development packages for this distribution first." >&2
+    echo "Install the WebKitGTK 4.1, X11, and DBus development packages for this distribution first." >&2
   fi
 }
 

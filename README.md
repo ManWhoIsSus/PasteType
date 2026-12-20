@@ -27,6 +27,8 @@ curl -fsSL https://raw.githubusercontent.com/ManWhoIsSus/PasteType/main/install.
 irm https://raw.githubusercontent.com/ManWhoIsSus/PasteType/main/install.ps1 | iex
 ```
 
+On a fresh Windows machine without Visual Studio Build Tools, the installer uses the lightweight MinGW (`gnu`) toolchain instead of installing the full VS Build Tools workload. To use MSVC instead (installing only the minimal C++ compiler and Windows SDK components), set `$env:PASTETYPE_TOOLCHAIN = 'msvc'` before running the command.
+
 ## Try it
 
 1. Open PasteType and paste your text. You don’t need a shortcut.
