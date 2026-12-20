@@ -1,10 +1,14 @@
 # Run in PowerShell on Windows 10 or 11 with App Installer (winget).
 # Set $env:PASTETYPE_TOOLCHAIN to 'msvc' or 'gnu' to force a build toolchain (default: auto).
+param([switch]$LocalBuild)
+
 $ErrorActionPreference = 'Stop'
 $basePath = $env:Path
+$winLibsBin = $null
 
 function Refresh-Path {
     $parts = @(
+        $winLibsBin,
         "$HOME\.cargo\bin",
         [Environment]::GetEnvironmentVariable('Path', 'User'),
         [Environment]::GetEnvironmentVariable('Path', 'Machine'),
@@ -56,14 +60,12 @@ if ($useMsvc) {
     }
     $rustToolchain = 'stable-x86_64-pc-windows-msvc'
 } else {
-    Refresh-Path
     $winLibsBin = Find-WinLibsBin
-    if ($winLibsBin) { $env:Path = "$winLibsBin;$env:Path" }
+    Refresh-Path
     if (!(Get-Command windres -ErrorAction SilentlyContinue) -or !(Get-Command gcc -ErrorAction SilentlyContinue)) {
         Install-Dependency 'BrechtSanders.WinLibs.POSIX.MSVCRT'
-        Refresh-Path
         $winLibsBin = Find-WinLibsBin
-        if ($winLibsBin) { $env:Path = "$winLibsBin;$env:Path" }
+        Refresh-Path
         if (!(Get-Command windres -ErrorAction SilentlyContinue) -or !(Get-Command gcc -ErrorAction SilentlyContinue)) {
             throw 'MinGW toolchain (gcc/windres) was installed but not found on PATH. Open a new PowerShell window and re-run.'
         }
@@ -88,10 +90,15 @@ $work = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 $dest = "$env:LOCALAPPDATA\Programs\PasteType"
 New-Item -Type Directory -Path $work | Out-Null
 try {
-    Invoke-WebRequest -UseBasicParsing 'https://codeload.github.com/ManWhoIsSus/PasteType/zip/refs/heads/main' -OutFile "$work\src.zip"
-    Expand-Archive "$work\src.zip" -DestinationPath $work
+    if ($LocalBuild) {
+        $source = $PSScriptRoot
+    } else {
+        Invoke-WebRequest -UseBasicParsing 'https://codeload.github.com/ManWhoIsSus/PasteType/zip/refs/heads/main' -OutFile "$work\src.zip"
+        Expand-Archive "$work\src.zip" -DestinationPath $work
+        $source = "$work\PasteType-main"
+    }
     $target = "$env:LOCALAPPDATA\PasteType\target"
-    cargo "+$rustToolchain" build --manifest-path "$work\PasteType-main\Cargo.toml" --target-dir $target --release --locked
+    cargo "+$rustToolchain" build --manifest-path "$source\Cargo.toml" --target-dir $target --release --locked
     if ($LASTEXITCODE) { throw 'PasteType build failed.' }
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
     Copy-Item "$target\release\pastetype.exe" "$dest\PasteType.exe" -Force

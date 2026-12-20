@@ -12,10 +12,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - run: node --test tests/ui.test.js
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libdbus-1-dev libxcb1-dev libxkbcommon-x11-dev libxtst-dev
-      - run: node --test tests/ui.test.js
-      - run: cargo test
-      - run: cargo build
+          bash install.sh --local
+          test -x "$HOME/.local/bin/pastetype"
+          test -s "$HOME/.local/share/applications/app.pastetype.desktop.desktop"
+      - run: cargo test --locked
+      - if: runner.os != 'Linux'
+        run: cargo build --release --locked
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PasteType-Windows-x64
+          path: target/release/pastetype.exe
+          if-no-files-found: error
+
+  windows-gnu:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - shell: powershell
+        env:
+          PASTETYPE_TOOLCHAIN: gnu
+        run: |
+          .\install.ps1 -LocalBuild
+          $dest = "$env:LOCALAPPDATA\Programs\PasteType"
+          Get-Item "$dest\PasteType.exe", "$dest\WebView2Loader.dll" -ErrorAction Stop
